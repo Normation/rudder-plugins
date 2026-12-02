@@ -4,7 +4,7 @@
 #
 
 FILES = bin share etc
-SCRIPTS = postinst
+SCRIPTS = postinst postrm
 
 include ../makefiles/common-plugin.mk
 targets = $(addprefix target/, $(FILES))
