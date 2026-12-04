@@ -46,6 +46,7 @@ import com.normation.rudder.services.policies.InterpolatedValueCompilerImpl
 import com.normation.rudder.services.policies.NodeConfigData
 import com.normation.zio.*
 import com.softwaremill.quicklens.*
+import java.net.URI
 import org.junit.runner.RunWith
 import org.specs2.mutable.*
 import org.specs2.runner.JUnitRunner
@@ -62,45 +63,35 @@ class InterpolatedUrlTest extends Specification {
   }
 
   def expandUrl(template: String, values: Map[String, String], escape: Boolean) = {
-    new GetDataset(interpolation, escape).expandUrl(expandWith(values), template).either.runNow
+    new GetDataset(interpolation, escape).expandUrl(expandWith(values), template).map(_.toString).either.runNow
   }
 
   "Escaping illegal chars" should {
     "keep a valid URL" in {
       val url = "https://user@my.cmdb.com:8443/a/b-c_d.e~f?x=1&y=a+b,c;d#frag"
-      InterpolatedUrl.escapeIllegalChars(url) must beRight(url)
+      InterpolatedUrl.escapeIllegalChars(url) must beRight(URI.create(url))
     }
     "encode spaces, quotes, pipes and non ascii chars" in {
       InterpolatedUrl.escapeIllegalChars("""https://h/a b"<>\^`|é😀""") must beRight(
-        "https://h/a%20b%22%3C%3E%5C%5E%60%7C%C3%A9%F0%9F%98%80"
+        URI.create(
+          "https://h/a%20b%22%3C%3E%5C%5E%60%7C%C3%A9%F0%9F%98%80"
+        )
       )
     }
     "encode percent, even in already encoded values" in {
-      InterpolatedUrl.escapeIllegalChars("https://h/a%20b") must beRight("https://h/a%2520b")
+      InterpolatedUrl.escapeIllegalChars("https://h/a%20b") must beRight(URI.create("https://h/a%2520b"))
     }
   }
 
   "Same origin check" should {
     val ref     = "https://my.cmdb.com"
-    val checked = InterpolatedUrl.checkSameOrigin(ref)
+    val checked = (url: String) => InterpolatedUrl.checkSameOrigin(ref)(URI.create(url))
 
     "accept original reference" in {
       checked(ref) must beRight
     }
-    "skip invalid interpolated URI in params" in {
-      (checked("https://my.cmdb.com/x/${node.id}") must beRight) and
-      (checked("https://my.cmdb.com?id=${node.id}") must beRight) and
-      (checked("https://my.cmdb.com#${node.id}") must beRight)
-    }
-    "skip variables in the host part" in {
-      (checked("https://${rudder.param.cmdb}/x") must beRight) and
-      (checked("${rudder.param.cmdb}/x") must beRight) and
-      (checked("http${s}://h/x") must beRight) and
-      (checked("my.cmdb.com/x") must beRight)
-    }
-
     "check scheme, host and port" in {
-      val checkedA = InterpolatedUrl.checkSameOrigin("https://my.cmdb.com:8443")
+      val checkedA = (url: String) => InterpolatedUrl.checkSameOrigin("https://my.cmdb.com:8443")(URI.create(url))
       "accept ignoring case" in {
         checkedA("HTTPS://My.Cmdb.com:8443") must beRight
       }
@@ -117,8 +108,8 @@ class InterpolatedUrlTest extends Specification {
     }
 
     "compare the authority when the host is not a valid DNS name" in {
-      (InterpolatedUrl.checkSameOrigin("https://my_cmdb")("https://my_cmdb/a") must beRight) and
-      (InterpolatedUrl.checkSameOrigin("https://my_cmdb")("https://evil_cmdb/a") must beLeft)
+      (InterpolatedUrl.checkSameOrigin("https://my_cmdb")(URI.create("https://my_cmdb/a")) must beRight) and
+      (InterpolatedUrl.checkSameOrigin("https://my_cmdb")(URI.create("https://evil_cmdb/a")) must beLeft)
     }
   }
 
@@ -133,9 +124,21 @@ class InterpolatedUrlTest extends Specification {
     }
     "not be escaped when disabled" in {
       expandUrl("https://my.cmdb.com/${x}", Map("x" -> "a%20b"), escape = false) must beRight("https://my.cmdb.com/a%20b")
+      expandUrl("https://my.cmdb.com/${x}", Map("x" -> "a+b"), escape = false) must beRight("https://my.cmdb.com/a+b")
     }
-    "be accepted without escaping" in {
-      expandUrl("https://my.cmdb.com/${x}", Map("x" -> "a b"), escape = false) must beRight("https://my.cmdb.com/a b")
+    "be rejected without escaping" in {
+      // when we used scalaj-http this was accepted by underlying HttpURLConnection (which sent the URL as is),
+      // these are invalid and unsupported as per RFC3986, and they would fail upon GET.
+      // With Java HTTP client, we catch that and just fail early (https://issues.rudder.io/issues/30314)
+      val invalidChars = """<>"\^`|"""
+      expandUrl("https://my.cmdb.com/${x}", Map("x" -> "a b"), escape = false) must beLeft
+      forall(invalidChars)(c => expandUrl("https://my.cmdb.com/${x}", Map("x" -> s"a${c}b"), escape = false) must beLeft)
+    }
+    "be accepted without escaping non-ascii chars" in {
+      val nonAsciiChars = """éèàéòìù😀"""
+      forall(nonAsciiChars)(c =>
+        expandUrl("https://my.cmdb.com/${x}", Map("x" -> s"a${c}b"), escape = false) must beRight(s"https://my.cmdb.com/a${c}b")
+      )
     }
     "not be checked when the host starts with a variable" in {
       expandUrl("https://${x}/data", Map("x" -> "evil.com"), escape = true) must beRight("https://evil.com/data")
