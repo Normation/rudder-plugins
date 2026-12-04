@@ -61,6 +61,7 @@ import com.normation.utils.StringUuidGeneratorImpl
 import com.normation.zio.*
 import com.softwaremill.quicklens.*
 import com.typesafe.config.*
+import java.net.URI
 import org.junit.runner.RunWith
 import org.slf4j.LoggerFactory
 import scala.collection.MapView
@@ -473,8 +474,10 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
     val mainSuite: Spec[Scope & ZioServerStarted, RudderError] = (suite("ZioUpdateHttpDatasetTest")(
       suite("Check that the server is up and running fine")(test("check") {
         for {
-          res1 <- QueryHttp.QUERY(HttpMethod.GET, REST_SERVER_URL_ROOT + "/status", Map(), Map(), false, 1.second, 1.seconds)
-          res2 <- QueryHttp.QUERY(HttpMethod.GET, REST_SERVER_URL + "/status", Map(), Map(), false, 1.second, 1.seconds)
+          res1 <- QueryHttp
+                    .QUERY(HttpMethod.GET, URI.create(REST_SERVER_URL_ROOT + "/status"), Map(), Map(), false, 1.second, 1.seconds)
+          res2 <-
+            QueryHttp.QUERY(HttpMethod.GET, URI.create(REST_SERVER_URL + "/status"), Map(), Map(), false, 1.second, 1.seconds)
         } yield assert(res1)(isSome(equalTo("ok"))) && assert(res2)(isSome(equalTo("datasources:ok")))
 
       }),

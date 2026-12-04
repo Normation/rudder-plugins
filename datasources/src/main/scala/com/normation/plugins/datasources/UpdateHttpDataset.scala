@@ -47,19 +47,21 @@ import com.normation.rudder.domain.properties.GenericProperty
 import com.normation.rudder.domain.properties.GenericProperty.*
 import com.normation.rudder.domain.properties.NodeProperty
 import com.normation.rudder.facts.nodes.CoreNodeFact
+import com.normation.rudder.rest.RestClientUtils
 import com.normation.rudder.services.policies.InterpolatedValueCompiler
 import com.normation.rudder.services.policies.ParamInterpolationContext
 import com.normation.zio.*
 import com.softwaremill.quicklens.*
 import com.typesafe.config.ConfigValue
 import java.net.URI
-import java.net.URISyntaxException
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
 import net.minidev.json.JSONArray
 import net.minidev.json.JSONStyle
 import net.minidev.json.JSONValue
 import org.springframework.web.util.UriComponentsBuilder
-import scalaj.http.Http
-import scalaj.http.HttpOptions
+import scala.util.chaining.*
 import zio.*
 import zio.json.*
 import zio.syntax.*
@@ -87,15 +89,21 @@ class GetDataset(valueCompiler: InterpolatedValueCompiler, escapeUrlVariables: B
 
   /*
    * Interpolate the URL template, and default its scheme to https.
+   * The result is a validated URI
    */
-  private[datasources] def expandUrl(expand: String => IOResult[String], template: String): IOResult[String] = {
-    def escape(url: String): IOResult[String] = {
-      if (escapeUrlVariables) InterpolatedUrl.escapeIllegalChars(url).toIO else url.succeed
+  private[datasources] def expandUrl(expand: String => IOResult[String], template: String): IOResult[URI] = {
+    // we apply normalization of https before having a URI since it is not directly inferred in URI
+    def toURI(url: String): IOResult[URI] = {
+      val normalized = InterpolatedUrl.normalize(url)
+      val escaped    = {
+        if (escapeUrlVariables) InterpolatedUrl.escapeIllegalChars(normalized)
+        else InterpolatedUrl.validateURI(normalized)
+      }
+      escaped.toIO
     }
 
     expand(template)
-      .flatMap(escape)
-      .map(InterpolatedUrl.normalize)
+      .flatMap(toURI)
       .tap(InterpolatedUrl.checkSameOrigin(template)(_).toIO)
       .chainError(s"Error when trying to parse URL: ${template}")
   }
@@ -172,27 +180,42 @@ class GetDataset(valueCompiler: InterpolatedValueCompiler, escapeUrlVariables: B
 
 object InterpolatedUrl {
 
-  // Percent-encode what is illegal in each URL component, '%' included
-  def escapeIllegalChars(url: String): PureResult[String] = {
-    try {
-      Right(UriComponentsBuilder.fromUriString(url).encode().toUriString)
-    } catch {
-      case e: IllegalArgumentException => Left(Inconsistency(s"'${url}' is not a valid URL: ${e.getMessage}"))
-    }
+  // Parse and validate URI with escaping:
+  // this implies to percent-encode what is illegal in each URL component, '%' included.
+  // Spring web utils allow us to encode with RFC3986 and escape non-ASCII characters, before creating URI
+  def escapeIllegalChars(url: String): PureResult[URI] = {
+    Either
+      .catchOnly[IllegalArgumentException](
+        // just UriComponentsBuilder.fromUriString(url).build().toUri will leave non-ASCII
+        // we escaped them before, see https://issues.rudder.io/issues/30192
+        URI.create(UriComponentsBuilder.fromUriString(url).encode().toUriString)
+      )
+      .leftMap(e => Inconsistency(s"'${url}' is not a valid URL: ${e.getMessage}"))
+
+  }
+
+  // Validate a URI without escaping: consider the URL as already encoded. Invalid URI chars like spaces will make it fail.
+  // We don't want to use spring web since we do not need to escape even non-ASCII characters
+  def validateURI(url: String): PureResult[URI] = {
+    PureResult
+      .attempt(s"'${url}' is not a valid URL")(
+        URI.create(url)
+      )
+      .leftMap(e => Inconsistency(e.fullMsg))
   }
 
   def normalize(url: String): String = {
-    if (url.contains("://")) url else s"https://${url}"
+    // need trimming because URI.create(" https://") throws an Exception
+    val trimmed = url.trim
+    if (trimmed.contains("://")) trimmed
+    else s"https://${trimmed}"
   }
 
   /**
    * Attempt checking valid URI, against an initial one to compare base.
    * If reference is not a valid URI, it may be interpolated which is something we don't support checking against.
    */
-  def checkSameOrigin(ref: String)(url: String): PureResult[Unit] = {
-    def parse(s: String): Either[URISyntaxException, URI] = {
-      Either.catchOnly[URISyntaxException](URI(normalize(s)))
-    }
+  def checkSameOrigin(ref: String)(url: URI): PureResult[Unit] = {
     // URI.getHost is null for hosts that are not valid DNS names (e.g. with '_'), fall back to the whole authority
     def origin(u: URI) = (
       Option(u.getScheme).map(_.toLowerCase),
@@ -200,24 +223,22 @@ object InterpolatedUrl {
       u.getPort
     )
 
-    (parse(ref), parse(url)).flatMapN { (r, u) =>
-      Either.cond(
-        origin(u) == origin(r),
-        (),
-        Inconsistency(
-          s"URL '${u}': ${origin(u)} does not have the same scheme, host and port as its base URL '${r}': ${origin(r)}"
-        )
-      )
-    }.leftFlatMap { // handleErrorWith but eliminates the URI syntax error
-      case e: URISyntaxException =>
+    validateURI(normalize(ref)) match {
+      case Left(e)  =>
         DataSourceLoggerPure.logEffect.info(
           s"The supplied URL '${url}' is not valid or is using variables, which are not safe to use within URL domains." +
           s"Skipping check against the base origin '${ref}'.\n" +
-          s"Details: ${e.getMessage}"
+          s"Details: ${e.msg}"
         )
         Right(())
-      case e: RudderError        =>
-        Left(e)
+      case Right(r) =>
+        Either.cond(
+          origin(url) == origin(r),
+          (),
+          Inconsistency(
+            s"URL '${url}': ${origin(url)} does not have the same scheme, host and port as its base URL '${r}': ${origin(r)}"
+          )
+        )
     }
   }
 }
@@ -233,41 +254,60 @@ object QueryHttp {
    */
   def QUERY(
       method:            HttpMethod,
-      url:               String,
+      url:               URI,
       headers:           Map[String, String],
       params:            Map[String, String],
       checkSsl:          Boolean,
       connectionTimeout: Duration,
       readTimeOut:       Duration
   ): IOResult[Option[String]] = {
-    val options = (
-      HttpOptions.connTimeout(connectionTimeout.toMillis.toInt)
-        :: HttpOptions.readTimeout(readTimeOut.toMillis.toInt)
-        :: (if (checkSsl) {
-              Nil
-            } else {
-              HttpOptions.allowUnsafeSSL :: Nil
-            })
-    )
-
+    // certificate verification is ignored when `checkSsl` is false, thanks to `RestClientUtils#dangerousIgnoreCertValidation`
     val client = {
-      val c = Http(url).headers(headers).options(options).params(params)
-      method match {
-        case HttpMethod.GET  => c
-        case HttpMethod.POST => c.postForm
-      }
+      val builder = HttpClient.newBuilder().connectTimeout(connectionTimeout.asJava)
+      if (checkSsl) builder.build()
+      else builder.sslContext(RestClientUtils.dangerousIgnoreCertValidation).build()
+    }
+
+    val request = IOResult.attempt {
+      HttpRequest.newBuilder
+        .timeout(readTimeOut.asJava)
+        .tap(b => if (headers.nonEmpty) b.headers(headers.toSeq.flatMap { case (k, v) => List(k, v) }*) else b)
+        .tap(b => {
+          method match {
+            case HttpMethod.GET  =>
+              b.uri(
+                UriComponentsBuilder
+                  .fromUri(url)
+                  .query(RestClientUtils.formUrlEncodedBody(params.toList))
+                  .build
+                  .toUri
+              )
+            case HttpMethod.POST =>
+              b.uri(
+                UriComponentsBuilder
+                  .fromUri(url)
+                  .build
+                  .toUri
+              ).header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString(RestClientUtils.formUrlEncodedBody(params.toList)))
+          }
+        })
+        .build
     }
 
     for {
-      response <- IOResult.attempt(client.asString)
-      result   <- if (response.isSuccess) {
-                    Some(response.body).succeed
+      req      <- request
+      response <- IOResult.attempt(client.send(req, HttpResponse.BodyHandlers.ofString()))
+      result   <- if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                    Some(response.body()).succeed
                   } else {
                     // If we have a 404 response, we need to remove the property from datasource by setting an empty string here
-                    if (response.code == 404) {
+                    if (response.statusCode() == 404) {
                       None.succeed
                     } else {
-                      Unexpected(s"Failure updating datasource with URL '${url}': code ${response.code}: ${response.body}").fail
+                      Unexpected(
+                        s"Failure updating datasource with URL '${url}': code ${response.statusCode()}: ${response.body()}"
+                      ).fail
                     }
                   }
     } yield {
