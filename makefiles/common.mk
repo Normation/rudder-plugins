@@ -51,5 +51,6 @@ target/metadata:
 clean:
 	rm -f  $(FULL_NAME)-*.rpkg pom.xml
 	rm -rf target
+	rm -f src/main/resources/toserve/*/rudder-*.js src/main/resources/toserve/*/*.css
 
 .PHONY: all licensed clean std-files licensed-files nightly nightly-licensed std-files-nightly 
