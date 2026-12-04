@@ -29,6 +29,7 @@ elm-upgrade*.log
 node_modules
 */*/*/gulpfile.mjs
 **/toserve/*/*.css
+**/toserve/*/rudder-*.js
 **/toserve/*/*.scss
 *.scala.semanticdb
 */dependency-reduced-pom.xml

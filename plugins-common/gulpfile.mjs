@@ -7,7 +7,6 @@ import mode from 'gulp-mode';
 const profile = mode();
 import terser from 'gulp-terser';
 import elm_p from 'gulp-elm';
-import { deleteSync } from 'del';
 import through from 'through2';
 import * as dartSass from 'sass';
 import gulpSass from 'gulp-sass';
@@ -59,25 +58,6 @@ const paths = {
     },
 };
 
-function clean(cb) {
-    let mergeCleanPaths = function(){
-        let getCleanPaths = function(p, extension){
-            let files  = (p + '/**');
-            if (!!extension) {
-              files = files + extension;
-	    }
-            let parent = ('!' + p);
-            return [files, parent];
-        }
-        return [].concat(
-            getCleanPaths(dest_path),
-            getCleanPaths(dest_path, 'css')
-        );
-    }
-    let cleanPaths = mergeCleanPaths();
-    deleteSync(cleanPaths);
-    cb();
-}
 
 function vendor_js(cb) {
     if (!paths.vendor_js.src.length) return cb();
@@ -136,11 +116,11 @@ function scss(cb) {
     cb();
 };
 
-task('elm', series(clean, elm));
+task('elm', elm);
 
-task('watch', series(clean, function() {
+task('watch', function() {
     watch(paths.elm.watch, { ignoreInitial: false }, elm);
     watch(paths.scss.src, { ignoreInitial: false }, scss);
-}));
+});
 
-task('default', series(clean, parallel(vendor_js, elm, scss)));
+task('default', parallel(vendor_js,elm, scss));
