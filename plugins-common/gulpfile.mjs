@@ -32,8 +32,7 @@ const dirs = __dirname.split(path.sep);
 const plugin_name = dirs[dirs.length - 3].replace('-', '');
  
 
-const dev_mode = process.argv.indexOf('--dev');
-const dest_path = (dev_mode > -1 ? "../../target/classes/" : "resources/") + "toserve/" + plugin_name;
+const dest_path = "../../target/classes/toserve/" + plugin_name;
 
 let VENDOR_JS = [];
 try {
