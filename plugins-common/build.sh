@@ -3,21 +3,15 @@
 set -e
 
 # Takes a --release parameter for optimization
-# Takes a --dev parameter deploying file changes when running in development environment
-# Takes a --watch parameter to enable watch mode (also launch dev mode)
+# Takes a --watch parameter to enable watch mode
 
 RELEASE=false
 WATCH=false
-DEV=
 if [ "$1" = "--release" ]; then
   RELEASE=true
 fi
 if [ "$1" = "--watch" ]; then
   WATCH=true
-  DEV=--dev
-fi
-if [ "$1" = "--dev" ]; then
-  DEV=--dev
 fi
 
 # Work locally
@@ -47,9 +41,9 @@ fi
 if [ "$RELEASE" = true ]; then
   npx gulp --production
 elif [ "$WATCH" = true ]; then
-  npx gulp watch $DEV
+  npx gulp watch
 else
-  npx gulp $DEV
+  npx gulp
 fi
 
 # elm-format check
