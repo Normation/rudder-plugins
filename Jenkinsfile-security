@@ -48,7 +48,8 @@ pipeline {
                         ) {
                             // we need to use $MVN_COMMAND to get the settings file path
                             sh script: 'make generate-pom'
-                            sh script: 'mvn --update-snapshots -Djansi.passthrough=true -Dstyle.color=always install package', label: "private common deploy"
+                            // we need MVN_CMD to have access to private repo
+                            sh script: '$MVN_CMD --update-snapshots -Djansi.passthrough=true -Dstyle.color=always install package', label: "private common deploy"
                         }
                     }
                 }
