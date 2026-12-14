@@ -332,16 +332,18 @@ class HttpQueryDataSourceService(
     given qc: QueryContext = nodeScope
 
     for {
-      nodes        <- factRepository.getAll()
-      policyServers = nodes.filter(_._2.rudderSettings.isPolicyServer)
-      updated      <- querySubsetByNode(
-                        datasourceId,
-                        datasource,
-                        globalPolicyMode,
-                        PartialNodeUpdate(nodes.toMap, policyServers.toMap),
-                        cause,
-                        onUpdatedHook
-                      )
+      nodes         <- factRepository.getAll()
+      // policy servers are required to build each node request, but are usually outside of the datasource
+      // tenants (root is admin-only): read them with system rights
+      policyServers <- factRepository.getAll()(using QueryContext.systemQC).map(_.filter(_._2.rudderSettings.isPolicyServer))
+      updated       <- querySubsetByNode(
+                         datasourceId,
+                         datasource,
+                         globalPolicyMode,
+                         PartialNodeUpdate(nodes.toMap, policyServers.toMap),
+                         cause,
+                         onUpdatedHook
+                       )
     } yield {
       updated
     }
@@ -364,30 +366,44 @@ class HttpQueryDataSourceService(
       globalPolicyMode: () => IOResult[GlobalPolicyMode],
       nodeId:           NodeId,
       cause:            UpdateCause,
-      // node scope of the datasource (see queryAllByNode): a node outside it is not found here, so a
+      // node scope of the datasource (see queryAllByNode): a node outside it is skipped, so a
       // tenant-scoped datasource can not populate a property on another tenant's node.
       nodeScope:        QueryContext
   ): IOResult[NodeUpdateResult] = {
     given qc: QueryContext = nodeScope
 
-    for {
-      mode         <- globalPolicyMode()
-      allNodes     <- factRepository.getAll()
-      node         <- allNodes.get(nodeId).notOptional(s"The node with id '${nodeId.value}' was not found")
-      policyServers = allNodes.filter(_._1 == node.rudderSettings.policyServerId)
-      updated      <-
-        buildOneNodeTask(datasourceId, datasource, node, policyServers.toMap, mode, cause)
-          .timeout(datasource.requestTimeOut)
-          .notOptional(
-            s"Timeout error after ${datasource.requestTimeOut.asScala.toString()} for update of datasource '${datasourceId.value}'"
-          )
-      // post update hooks
-      _            <- updated match {
-                        case NodeUpdateResult.Updated(id) => onUpdatedHook(Set(id), cause)
-                        case _                            => onUpdatedHook(Set(), cause)
-                      }
-    } yield {
-      updated
+    def update(node: CoreNodeFact): IOResult[NodeUpdateResult] = {
+      for {
+        mode         <- globalPolicyMode()
+        // the policy server is required, read with system rights (see queryAllByNode)
+        policyServer <- factRepository.get(node.rudderSettings.policyServerId)(using QueryContext.systemQC)
+        updated      <-
+          buildOneNodeTask(datasourceId, datasource, node, policyServer.map(p => (p.id, p)).toMap, mode, cause)
+            .timeout(datasource.requestTimeOut)
+            .notOptional(
+              s"Timeout error after ${datasource.requestTimeOut.asScala.toString()} for update of datasource '${datasourceId.value}'"
+            )
+        // post update hooks
+        _            <- updated match {
+                          case NodeUpdateResult.Updated(id) => onUpdatedHook(Set(id), cause)
+                          case _                            => onUpdatedHook(Set(), cause)
+                        }
+      } yield {
+        updated
+      }
+    }
+
+    factRepository.get(nodeId).flatMap {
+      case Some(node) => update(node)
+      // a node outside of the datasource tenants is not an error, the datasource just does not apply to it
+      case None       =>
+        factRepository.get(nodeId)(using QueryContext.systemQC).flatMap {
+          case Some(_) =>
+            DataSourceLoggerPure.debug(
+              s"Node '${nodeId.value}' is outside of data source '${datasourceId.value}' tenants, skipping it"
+            ) *> NodeUpdateResult.Unchanged(nodeId).succeed
+          case None    => Inconsistency(s"The node with id '${nodeId.value}' was not found").fail
+        }
     }
   }
 

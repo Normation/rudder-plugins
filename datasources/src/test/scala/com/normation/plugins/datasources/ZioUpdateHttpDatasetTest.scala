@@ -57,6 +57,9 @@ import com.normation.rudder.services.nodes.PropertyEngineServiceImpl
 import com.normation.rudder.services.policies.InterpolatedValueCompilerImpl
 import com.normation.rudder.services.policies.NodeConfigData
 import com.normation.rudder.tenants.QueryContext
+import com.normation.rudder.tenants.SecurityTag
+import com.normation.rudder.tenants.TenantAccessGrant
+import com.normation.rudder.tenants.TenantId
 import com.normation.utils.StringUuidGeneratorImpl
 import com.normation.zio.*
 import com.softwaremill.quicklens.*
@@ -491,6 +494,7 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
       queryingLotOfNode,
       gettingANode,
       fullHttpService,
+      tenantHttpService,
       behavior404
     ) @@ TestAspect.afterAll(
       ZIO.serviceWithZIO[ZioCmdbServer.ZioServerStarted](_.fiber.interrupt.unit)
@@ -969,6 +973,43 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
         )
       })
     }
+  }
+
+  def tenantHttpService: Spec[Scope & ZioServerStarted, RudderError] = {
+    val zoneA = Some(SecurityTag.ByTenants(Chunk(TenantId("zoneA"))))
+    val node1 = NodeConfigData.fact1.modify(_.rudderSettings.security).setTo(zoneA)
+
+    def datasource(name: String) = {
+      NewDataSource(name, url = s"${REST_SERVER_URL}/single_node1", path = "").copy(security = zoneA)
+    }
+
+    suite("The http service for a datasource in a tenant")(
+      for {
+        (_, infos) <- buildNodeRepo(NodeConfigData.allNodeFacts + (node1.id -> node1))
+        http        = new HttpQueryDataSourceService(infos, interpolation, noPostHook, () => alwaysEnforce.succeed)
+      } yield Chunk(
+        test("the root policyServer is in a tenant not visible to the nodes") {
+          infos
+            .get(node1.rudderSettings.policyServerId)(using QueryContext(actor, TenantAccessGrant.fromSecurityScope(zoneA)))
+            .map(ps => assertTrue(ps.isEmpty))
+        },
+        test("updates all its nodes when the root policyServer is in a tenant not visible to the nodes") {
+          http
+            .queryAll(datasource("test-tenant-all"), UpdateCause(modId, actor, None))
+            .map(res => assertTrue(res == Set(NodeUpdateResult.Updated(node1.id))))
+        },
+        test("updates one of its nodes when the root policyServer is in a tenant not visible to the node") {
+          http
+            .queryOne(datasource("test-tenant-one"), node1.id, UpdateCause(modId, actor, None))
+            .map(res => assertTrue(res == NodeUpdateResult.Updated(node1.id)))
+        },
+        test("skips a node outside of its tenants") {
+          http
+            .queryOne(datasource("test-tenant-skip"), root.id, UpdateCause(modId, actor, None))
+            .map(res => assertTrue(res == NodeUpdateResult.Unchanged(root.id)))
+        }
+      )
+    )
   }
 
   def fullHttpService: Spec[Scope & ZioServerStarted, RudderError] = {
