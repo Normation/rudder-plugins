@@ -775,7 +775,7 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
                             )
         nodes0           <- infos.getAll()
         _                <- repos.save(datasource) // init
-        _                <- repos.onUserAskUpdateAllNodesFor(actor, id)
+        _                <- repos.refreshAllNodes(id, cause)
         // check nodes have the property now
         nodes1           <- infos.getAll()
         // now delete datasource

@@ -45,9 +45,8 @@ import com.normation.plugins.PluginStatus
 import com.normation.plugins.datasources.DataSource
 import com.normation.plugins.datasources.DataSourceId
 import com.normation.plugins.datasources.DataSourceJsonCodec.*
-import com.normation.plugins.datasources.DataSourceRepository
-import com.normation.plugins.datasources.DataSourceUpdateCallbacks
 import com.normation.plugins.datasources.FullDataSource
+import com.normation.plugins.datasources.LiveDataSourceRepository
 import com.normation.plugins.datasources.NodeUpdateResult
 import com.normation.plugins.datasources.RestResponseMessage
 import com.normation.plugins.datasources.UpdateCause
@@ -71,7 +70,7 @@ import zio.Chunk
 import zio.syntax.*
 
 class DataSourceApiImpl(
-    dataSourceRepo: DataSourceRepository & DataSourceUpdateCallbacks,
+    dataSourceRepo: LiveDataSourceRepository,
     nodeFactRepo:   NodeFactRepository,
     uuidGen:        StringUuidGenerator
 )(using status: PluginStatus)
@@ -112,7 +111,7 @@ class DataSourceApiImpl(
     ): LiftResponse = {
       // reloadData OneNode All datasources
       dataSourceRepo
-        .onUserAskUpdateNode(authzToken.qc.actor, NodeId(nodeId))
+        .refreshNode(NodeId(nodeId), UpdateCause(authzToken.qc.newCC()))
         .forkDaemon
         .as(s"Data for node '${nodeId}', for all configured data sources, is going to be updated")
         .toLiftResponseOne(params, schema, None)
@@ -131,7 +130,7 @@ class DataSourceApiImpl(
     ): LiftResponse = {
       // reloadData AllNodes One datasources
       dataSourceRepo
-        .onUserAskUpdateAllNodesFor(authzToken.qc.actor, DataSourceId(datasourceId))
+        .refreshAllNodes(DataSourceId(datasourceId), UpdateCause(authzToken.qc.newCC()))
         .forkDaemon
         .as(s"Data for all nodes, for data source '${datasourceId}', are going to be updated")
         .toLiftResponseOne(params, schema, None)
@@ -151,7 +150,7 @@ class DataSourceApiImpl(
       val (datasourceId, nodeId) = ids
       // reloadData OneNode One datasource
       dataSourceRepo
-        .onUserAskUpdateNodeFor(authzToken.qc.actor, NodeId(nodeId), DataSourceId(datasourceId))
+        .refreshNode(NodeId(nodeId), DataSourceId(datasourceId), UpdateCause(authzToken.qc.newCC()))
         .forkDaemon
         .as(s"Data for node '${nodeId}', for data source '${datasourceId}', is going to be updated")
         .toLiftResponseOne(params, schema, None)
@@ -214,7 +213,7 @@ class DataSourceApiImpl(
     def process0(version: ApiVersion, path: ApiPath, req: Req, params: DefaultParams, authzToken: AuthzToken): LiftResponse                                    = {
       // reloadData All Nodes All Datasources
       dataSourceRepo
-        .onUserAskUpdateAllNodes(authzToken.qc.actor)
+        .refreshAll(UpdateCause(authzToken.qc.newCC()))
         .forkDaemon
         .as("Data for all nodes, for all configured data sources are going to be updated")
         .toLiftResponseOne(params, schema, None)

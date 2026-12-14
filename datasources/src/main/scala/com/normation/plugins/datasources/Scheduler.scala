@@ -58,6 +58,8 @@ import zio.syntax.*
 final class UpdateCause private (val cc: ChangeContext, val triggeredByGeneration: Boolean) {
   def modId: ModificationId = cc.modId
   def actor: EventActor     = cc.actor
+
+  def withMsg(msg: String): UpdateCause = new UpdateCause(cc.withMsg(msg), triggeredByGeneration)
 }
 
 object UpdateCause {

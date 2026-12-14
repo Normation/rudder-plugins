@@ -63,7 +63,7 @@ class RestDataSourceTest extends Specification {
 
   val restTestSetUp = RestTestSetUp.newEnv
 
-  val datasourceRepo = new MemoryDataSourceRepository with NoopDataSourceCallbacks
+  val datasourceRepo = new NoRunDataSourceRepository(new MemoryDataSourceRepository())
 
   val mockTenants    = new MockTenants()
   val mockNodes      = new MockNodes(mockTenants)
