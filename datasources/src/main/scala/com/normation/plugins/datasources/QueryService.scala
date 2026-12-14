@@ -49,7 +49,7 @@ import com.normation.rudder.facts.nodes.NodeFactRepository
 import com.normation.rudder.services.policies.InterpolatedValueCompiler
 import com.normation.rudder.tenants.ChangeContext
 import com.normation.rudder.tenants.QueryContext
-import com.normation.rudder.tenants.TenantAccessGrant
+import com.normation.rudder.tenants.TenantReach
 import zio.*
 import zio.syntax.*
 
@@ -96,9 +96,8 @@ object QueryService {
       nodeInfo:          CoreNodeFact,
       repository:        NodeFactRepository,
       optProperty:       Option[NodeProperty],
-      cause:             UpdateCause,
       enforceSameOrigin: Boolean // for deletion, we want to be able to remove only prop set by datasource provider
-  ): IOResult[NodeUpdateResult] = {
+  )(using cc: ChangeContext): IOResult[NodeUpdateResult] = {
     optProperty match {
       // on none, don't update anything, the life is wonderful (because 'none' means 'don't update')
       case None           => NodeUpdateResult.Unchanged(nodeInfo.id).succeed
@@ -116,9 +115,7 @@ object QueryService {
               newProps <- CompareProperties.updateProperties(nodeInfo.properties.toList, Some(property :: Nil)).toIO
               newNode   = nodeInfo.copy(properties = Chunk.fromIterable(newProps))
               res      <- repository
-                            .save(newNode)(using
-                              ChangeContext.newFor(cause.actor, TenantAccessGrant.All, cause.reason).withModId(cause.modId)
-                            )
+                            .save(newNode)
                             .chainError(
                               s"Cannot save value for node '${nodeInfo.id.value}' for property '${property.name}'"
                             )
@@ -150,6 +147,13 @@ class HttpQueryDataSourceService(
   val getHttp = new GetDataset(interpolCompiler, escapeUrlVariables)
 
   /*
+   * The nodes a datasource applies to, decided by its own tenants: callbacks have system rights and
+   * would update every node, and a user refresh would scope differently per user. Nodes are read with
+   * system rights, then kept when the datasource reaches them.
+   */
+  extension (datasource: DataSource) private def reach: TenantReach = TenantReach.of(datasource.security)
+
+  /*
    * We need a scheduler tailored for I/O, we are mostly doing http requests and
    * database things here
    */
@@ -159,22 +163,8 @@ class HttpQueryDataSourceService(
       "fetch data for all node",
       datasource,
       cause,
-      (d: DataSourceType.HTTP) =>
-        queryAllByNode(
-          datasource.id,
-          d,
-          globalPolicyMode,
-          cause,
-          QueryContext(cause.actor, TenantAccessGrant.fromSecurityScope(datasource.security))
-        ),
-      (d: DataSourceType.HTTP) =>
-        queryAllByNode(
-          datasource.id,
-          d,
-          globalPolicyMode,
-          cause,
-          QueryContext(cause.actor, TenantAccessGrant.fromSecurityScope(datasource.security))
-        ),
+      (d: DataSourceType.HTTP) => queryAllByNode(datasource, d, globalPolicyMode, cause),
+      (d: DataSourceType.HTTP) => queryAllByNode(datasource, d, globalPolicyMode, cause),
       s"All nodes data updated from data source '${datasource.name.value}' (${datasource.id.value})",
       s"Error when fetching data from data source '${datasource.name.value}' (${datasource.id.value}) for all nodes"
     )
@@ -185,24 +175,8 @@ class HttpQueryDataSourceService(
       s"fetch data for node '${nodeId.value}'",
       datasource,
       cause,
-      (d: DataSourceType.HTTP) =>
-        queryNodeByNode(
-          datasource.id,
-          d,
-          globalPolicyMode,
-          nodeId,
-          cause,
-          QueryContext(cause.actor, TenantAccessGrant.fromSecurityScope(datasource.security))
-        ),
-      (d: DataSourceType.HTTP) =>
-        queryNodeByNode(
-          datasource.id,
-          d,
-          globalPolicyMode,
-          nodeId,
-          cause,
-          QueryContext(cause.actor, TenantAccessGrant.fromSecurityScope(datasource.security))
-        ),
+      (d: DataSourceType.HTTP) => queryNodeByNode(datasource, d, globalPolicyMode, nodeId, cause),
+      (d: DataSourceType.HTTP) => queryNodeByNode(datasource, d, globalPolicyMode, nodeId, cause),
       s"Data for node '${nodeId.value}' updated from data source '${datasource.name.value}' (${datasource.id.value})",
       s"Error when fetching data from data source '${datasource.name.value}' (${datasource.id.value}) for node '${nodeId.value}'"
     )
@@ -260,7 +234,7 @@ class HttpQueryDataSourceService(
                         datasource.requestTimeOut,
                         datasource.requestTimeOut
                       )
-      nodeResult   <- QueryService.updateNode(nodeInfo, factRepository, optProperty, cause, enforceSameOrigin = false)
+      nodeResult   <- QueryService.updateNode(nodeInfo, factRepository, optProperty, enforceSameOrigin = false)(using cause.cc)
     } yield {
       nodeResult
     }).chainError(
@@ -321,29 +295,26 @@ class HttpQueryDataSourceService(
   }
 
   def queryAllByNode(
-      datasourceId:     DataSourceId,
-      datasource:       DataSourceType.HTTP,
+      datasource:       DataSource,
+      http:             DataSourceType.HTTP,
       globalPolicyMode: () => IOResult[GlobalPolicyMode],
-      cause:            UpdateCause,
-      // node scope of the datasource: only nodes visible in this context are fetched (hence updated), so a
-      // tenant-scoped datasource populates properties only on its tenant's nodes (`All` = fleet-wide).
-      nodeScope:        QueryContext
+      cause:            UpdateCause
   ): IOResult[Set[NodeUpdateResult]] = {
-    given qc: QueryContext = nodeScope
 
     for {
-      nodes         <- factRepository.getAll()
-      // policy servers are required to build each node request, but are usually outside of the datasource
-      // tenants (root is admin-only): read them with system rights
-      policyServers <- factRepository.getAll()(using QueryContext.systemQC).map(_.filter(_._2.rudderSettings.isPolicyServer))
-      updated       <- querySubsetByNode(
-                         datasourceId,
-                         datasource,
-                         globalPolicyMode,
-                         PartialNodeUpdate(nodes.toMap, policyServers.toMap),
-                         cause,
-                         onUpdatedHook
-                       )
+      all     <- factRepository.getAll()(using QueryContext.systemQC)
+      // policy servers are required to build each node request, even when outside of the datasource tenants (root
+      // is admin-only); they are only read
+      nodes    = all.filter { case (_, n) => datasource.reach.reaches(n) }
+      servers  = all.filter { case (_, n) => n.rudderSettings.isPolicyServer }
+      updated <- querySubsetByNode(
+                   datasource.id,
+                   http,
+                   globalPolicyMode,
+                   PartialNodeUpdate(nodes.toMap, servers.toMap),
+                   cause,
+                   onUpdatedHook
+                 )
     } yield {
       updated
     }
@@ -355,22 +326,18 @@ class HttpQueryDataSourceService(
     for {
       nodes <- factRepository.getAll()(using QueryContext.systemQC)
       res   <- ZIO.foreach(nodes.values)(node =>
-                 QueryService.updateNode(node, factRepository, Some(deleteProp), cause, enforceSameOrigin = true)
+                 QueryService.updateNode(node, factRepository, Some(deleteProp), enforceSameOrigin = true)(using cause.cc)
                )
     } yield res.toSet
   }
 
   def queryNodeByNode(
-      datasourceId:     DataSourceId,
-      datasource:       DataSourceType.HTTP,
+      datasource:       DataSource,
+      http:             DataSourceType.HTTP,
       globalPolicyMode: () => IOResult[GlobalPolicyMode],
       nodeId:           NodeId,
-      cause:            UpdateCause,
-      // node scope of the datasource (see queryAllByNode): a node outside it is skipped, so a
-      // tenant-scoped datasource can not populate a property on another tenant's node.
-      nodeScope:        QueryContext
+      cause:            UpdateCause
   ): IOResult[NodeUpdateResult] = {
-    given qc: QueryContext = nodeScope
 
     def update(node: CoreNodeFact): IOResult[NodeUpdateResult] = {
       for {
@@ -378,10 +345,10 @@ class HttpQueryDataSourceService(
         // the policy server is required, read with system rights (see queryAllByNode)
         policyServer <- factRepository.get(node.rudderSettings.policyServerId)(using QueryContext.systemQC)
         updated      <-
-          buildOneNodeTask(datasourceId, datasource, node, policyServer.map(p => (p.id, p)).toMap, mode, cause)
-            .timeout(datasource.requestTimeOut)
+          buildOneNodeTask(datasource.id, http, node, policyServer.map(p => (p.id, p)).toMap, mode, cause)
+            .timeout(http.requestTimeOut)
             .notOptional(
-              s"Timeout error after ${datasource.requestTimeOut.asScala.toString()} for update of datasource '${datasourceId.value}'"
+              s"Timeout error after ${http.requestTimeOut.asScala.toString()} for update of datasource '${datasource.id.value}'"
             )
         // post update hooks
         _            <- updated match {
@@ -393,17 +360,14 @@ class HttpQueryDataSourceService(
       }
     }
 
-    factRepository.get(nodeId).flatMap {
-      case Some(node) => update(node)
+    factRepository.get(nodeId)(using QueryContext.systemQC).flatMap {
+      case Some(node) if datasource.reach.reaches(node) => update(node)
       // a node outside of the datasource tenants is not an error, the datasource just does not apply to it
-      case None       =>
-        factRepository.get(nodeId)(using QueryContext.systemQC).flatMap {
-          case Some(_) =>
-            DataSourceLoggerPure.debug(
-              s"Node '${nodeId.value}' is outside of data source '${datasourceId.value}' tenants, skipping it"
-            ) *> NodeUpdateResult.Unchanged(nodeId).succeed
-          case None    => Inconsistency(s"The node with id '${nodeId.value}' was not found").fail
-        }
+      case Some(_)                                      =>
+        DataSourceLoggerPure.debug(
+          s"Node '${nodeId.value}' is outside of data source '${datasource.id.value}' tenants, skipping it"
+        ) *> NodeUpdateResult.Unchanged(nodeId).succeed
+      case None                                         => Inconsistency(s"The node with id '${nodeId.value}' was not found").fail
     }
   }
 

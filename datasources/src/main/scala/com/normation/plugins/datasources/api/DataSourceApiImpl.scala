@@ -169,13 +169,13 @@ class DataSourceApiImpl(
         authzToken:   AuthzToken
     ): LiftResponse = {
 
-      val modId                 = ModificationId(uuidGen.newUuid)
-      def cause(nodeId: NodeId) =
-        UpdateCause(modId, authzToken.qc.actor, Some(s"API request to clear '${datasourceId}' on node '${nodeId.value}'"), false)
+      val modId              = ModificationId(uuidGen.newUuid)
+      def cc(nodeId: NodeId) =
+        authzToken.qc.newCC(Some(s"API request to clear '${datasourceId}' on node '${nodeId.value}'"), Some(modId))
 
       (for {
         nodes <- nodeFactRepo.getAll()(using authzToken.qc)
-        _     <- nodes.values.accumulate(node => erase(cause(node.id), node, DataSourceId(datasourceId), authzToken.qc.accessGrant))
+        _     <- nodes.values.accumulate(node => erase(node, DataSourceId(datasourceId))(using cc(node.id)))
         res    = s"Data for all nodes, for data source '${datasourceId}', cleared"
       } yield res)
         .chainError(s"Could not clear data source property '${datasourceId}'")
@@ -194,16 +194,14 @@ class DataSourceApiImpl(
         authzToken: AuthzToken
     ): LiftResponse = {
       val (datasourceId, nodeId) = ids
-      val cause                  = UpdateCause(
-        ModificationId(uuidGen.newUuid),
-        authzToken.qc.actor,
+      given ChangeContext        = authzToken.qc.newCC(
         Some(s"API request to clear '${datasourceId}' on node '${nodeId}'"),
-        triggeredByGeneration = false
+        Some(ModificationId(uuidGen.newUuid))
       )
 
       (for {
         node    <- nodeFactRepo.get(NodeId(nodeId))(using authzToken.qc).notOptional(s"Node with ID '${nodeId}' was not found")
-        updated <- erase(cause, node, DataSourceId(datasourceId), authzToken.qc.accessGrant)
+        updated <- erase(node, DataSourceId(datasourceId))
         res      = s"Data for node '${nodeId}', for data source '${datasourceId}', cleared"
       } yield res)
         .chainError(s"Could not clear data source property '${datasourceId}'")
@@ -279,9 +277,10 @@ class DataSourceApiImpl(
         source <- dataSourceRepo.delete(
                     DataSourceId(sourceId),
                     UpdateCause(
-                      ModificationId(uuidGen.newUuid),
-                      authzToken.qc.actor,
-                      Some(s"Deletion of datasource '${sourceId}' requested by API")
+                      authzToken.qc.newCC(
+                        Some(s"Deletion of datasource '${sourceId}' requested by API"),
+                        Some(ModificationId(uuidGen.newUuid))
+                      )
                     )
                   )
       } yield {
@@ -338,11 +337,9 @@ class DataSourceApiImpl(
 
   /// utilities ///
   private def erase(
-      cause:        UpdateCause,
       node:         CoreNodeFact,
-      datasourceId: DataSourceId,
-      nodePerms:    TenantAccessGrant
-  ): IOResult[NodeUpdateResult] = {
+      datasourceId: DataSourceId
+  )(using cc: ChangeContext): IOResult[NodeUpdateResult] = {
     val newProp = DataSource.nodeProperty(datasourceId.value, "".toConfigValue)
     node.properties.find(_.name == newProp.name) match {
       case None    => NodeUpdateResult.Unchanged(node.id).succeed
@@ -352,7 +349,7 @@ class DataSourceApiImpl(
             newProps <- CompareProperties.updateProperties(node.properties.toList, Some(newProp :: Nil)).toIO
             newNode   = node.copy(properties = Chunk.fromIterable(newProps))
             _        <- nodeFactRepo
-                          .save(newNode)(using ChangeContext.newFor(cause.actor, nodePerms, cause.reason).withModId(cause.modId))
+                          .save(newNode)
                           .chainError(s"Cannot clear value for node '${node.id.value}' for property '${newProp.name}'")
           } yield {
             NodeUpdateResult.Updated(newNode.id)

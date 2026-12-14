@@ -44,8 +44,9 @@ import com.normation.inventory.domain.NodeId
 import com.normation.plugins.PluginStatus
 import com.normation.plugins.datasources.DataSourceSchedule.*
 import com.normation.rudder.db.Doobie
-import com.normation.rudder.domain.eventlog.*
 import com.normation.rudder.facts.nodes.CoreNodeFact
+import com.normation.rudder.tenants.ChangeContext
+import com.normation.rudder.tenants.TenantAccessGrant
 import com.normation.utils.StringUuidGenerator
 import com.normation.zio.*
 import doobie.*
@@ -337,11 +338,7 @@ class DataSourceRepoImpl(
         .queryOne(
           dss.datasource,
           nodeId,
-          UpdateCause(
-            ModificationId(uuidGen.newUuid),
-            RudderEventActor,
-            Some(msg)
-          )
+          UpdateCause(ChangeContext.newForRudder(Some(msg), Some(ModificationId(uuidGen.newUuid))))
         )
         .unit // error is logged in query
     }
@@ -355,7 +352,15 @@ class DataSourceRepoImpl(
         s"Getting data for source ${dss.datasource.name.value} for policy generation started at ${generationTimeStamp.toString()}"
       DataSourceLoggerPure.debug(msg) *>
       dss.doActionAndSchedule(
-        fetch.queryAll(dss.datasource, UpdateCause(ModificationId(uuidGen.newUuid), RudderEventActor, Some(msg), true)).unit
+        fetch
+          .queryAll(
+            dss.datasource,
+            UpdateCause(
+              ChangeContext.newForRudder(Some(msg), Some(ModificationId(uuidGen.newUuid))),
+              triggeredByGeneration = true
+            )
+          )
+          .unit
       )
     }
   }
@@ -378,7 +383,14 @@ class DataSourceRepoImpl(
       // for that one, do a scheduler restart
       val msg = s"Refreshing data from data source ${dss.datasource.name.value} on user ${actor.name} request"
       DataSourceLoggerPure.debug(msg) *>
-      dss.doActionAndSchedule(fetch.queryAll(dss.datasource, UpdateCause(ModificationId(uuidGen.newUuid), actor, Some(msg))).unit)
+      dss.doActionAndSchedule(
+        fetch
+          .queryAll(
+            dss.datasource,
+            UpdateCause(ChangeContext.newFor(actor, TenantAccessGrant.All, Some(msg), Some(ModificationId(uuidGen.newUuid))))
+          )
+          .unit
+      )
     }
   }
 
@@ -402,7 +414,13 @@ class DataSourceRepoImpl(
       val msg =
         s"Fetching data for data source ${dss.datasource.name.value} (${dss.datasource.id.value}) for node '${nodeId.value}' on user '${actor.name}' request"
       DataSourceLoggerPure.debug(msg) *>
-      fetch.queryOne(dss.datasource, nodeId, UpdateCause(ModificationId(uuidGen.newUuid), RudderEventActor, Some(msg))).unit
+      fetch
+        .queryOne(
+          dss.datasource,
+          nodeId,
+          UpdateCause(ChangeContext.newForRudder(Some(msg), Some(ModificationId(uuidGen.newUuid))))
+        )
+        .unit
     }
   }
 
