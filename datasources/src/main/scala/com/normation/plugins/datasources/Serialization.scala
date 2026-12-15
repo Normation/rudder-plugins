@@ -104,7 +104,8 @@ final case class NewDataSource(
     @jsonField("type") sourceType:             DataSourceExtractor.PatchDataSourceType,
     @jsonField("runParameters") runParam:      DataSourceExtractor.PatchDataSourceRunParam,
     @jsonField("updateTimeout") updateTimeOut: Option[Duration],
-    enabled:                                   Option[Boolean]
+    enabled:                                   Option[Boolean],
+    security:                                  Option[SecurityTag]
 ) {
   def toDataSource: DataSource = {
     val base = NewDataSource.baseDataSource(id)
@@ -467,7 +468,9 @@ object DataSourceExtractor {
       @jsonField("type") sourceType:             PatchDataSourceType,
       @jsonField("runParameters") runParam:      PatchDataSourceRunParam,
       @jsonField("updateTimeout") updateTimeOut: Option[Duration],
-      enabled:                                   Option[Boolean]
+      enabled:                                   Option[Boolean],
+      // the tenant check decides what a change of tag becomes, see TenantCheckLogic.manageSave
+      security:                                  Option[SecurityTag]
   ) {
     def withBase(base: DataSource): DataSource = {
       // chimney patcher was not possible to derive due to nested Patch (requested feature from chimney)
@@ -477,7 +480,8 @@ object DataSourceExtractor {
         sourceType = sourceType.withBase(base.sourceType),
         runParam = runParam.withBase(base.runParam),
         updateTimeOut = updateTimeOut.getOrElse(base.updateTimeOut),
-        enabled = enabled.getOrElse(base.enabled)
+        enabled = enabled.getOrElse(base.enabled),
+        security = security.orElse(base.security)
       )
     }
   }
@@ -501,6 +505,13 @@ object DataSourceExtractor {
       optGet(key) match {
         case None    => Right(None)
         case Some(x) => Some(decoder(x)).asRight
+      }
+    }
+
+    def parseSecurity(key: String): PureResult[Option[SecurityTag]] = {
+      optGet(key) match {
+        case None    => Right(None)
+        case Some(x) => SecurityTag.parseLdapValue(Some(x), key).map(Some(_)).toRight(Unexpected(s"Invalid security tag '${x}'"))
       }
     }
   }
@@ -542,17 +553,20 @@ object DataSourceExtractor {
         description   <- params.parseString("description", identity)
         enabled       <- params.parse[Boolean]("enabled")
         updateTimeout <- params.parse[Duration]("updateTimeout")
+        security      <- params.parseSecurity("security")
 
         res <- base match {
                  case Some(toPatch) =>
-                   PatchDataSource(name, description, sourceType, runParam, updateTimeout, enabled)
+                   PatchDataSource(name, description, sourceType, runParam, updateTimeout, enabled, security)
                      .withBase(toPatch)
                      .asRight
                  case None          =>
                    params
                      .parseString("id", DataSourceId.apply)
                      .flatMap(_.toRight(Unexpected("Datasource 'id' parameter is mandatory")))
-                     .map(NewDataSource(_, name, description, sourceType, runParam, updateTimeout, enabled).toDataSource)
+                     .map(
+                       NewDataSource(_, name, description, sourceType, runParam, updateTimeout, enabled, security).toDataSource
+                     )
 
                }
       } yield res
