@@ -194,6 +194,9 @@ trait DataSourceUpdateCallbacks {
   def onNewNode(node:                          NodeId):   IOResult[Unit]
   def onGenerationStarted(generationTimeStamp: DateTime): IOResult[Unit]
 
+  // a node with new tenants may leave or enter the reach of datasources
+  def onNodeTenantsChanged(node: NodeId, oldTag: Option[SecurityTag]): IOResult[Unit]
+
   /*
    * Initialise all datasource so that they are ready to schedule their
    * first data fetch or wait for other callbacks.
@@ -420,6 +423,24 @@ class DataSourceRepoImpl(
           UpdateCause(ChangeContext.newForRudder(Some(msg), Some(ModificationId(uuidGen.newUuid))))
         )
         .unit // error is logged in query
+    }
+  }
+
+  // disabled datasources too: their values must not stay on a node they do not reach anymore
+  override def onNodeTenantsChanged(nodeId: NodeId, oldTag: Option[SecurityTag]): IOResult[Unit] = {
+    foreachDatasourceScheduler(_ => true) { dss =>
+      val msg =
+        s"Updating data source ${dss.datasource.name.value} (${dss.datasource.id.value}) for node '${nodeId.value}' whose tenants changed"
+      DataSourceLoggerPure.debug(msg) *>
+      fetch
+        .nodeTenantsChanged(
+          dss.datasource,
+          oldTag,
+          nodeId,
+          UpdateCause(ChangeContext.newForRudder(Some(msg), Some(ModificationId(uuidGen.newUuid))))
+        )
+        .unit
+        .catchAll(err => DataSourceLoggerPure.error(err.fullMsg))
     }
   }
 

@@ -126,17 +126,34 @@ object DatasourcesConf extends RudderPluginModule {
     })
     .runNow
 
-  Cfg.nodeFactRepository.registerChangeCallbackAction(
-    CoreNodeFactChangeEventCallback(
-      "update-datasource-new-node",
-      ev => {
-        ev.event match {
-          case NodeFactChangeEvent.Accepted(node, _) => dataSourceRepository.onNewNode(node.id)
-          case _                                     => ZIO.unit
+  Cfg.nodeFactRepository
+    .registerChangeCallbackAction(
+      CoreNodeFactChangeEventCallback(
+        "update-datasource-new-node",
+        ev => {
+          ev.event match {
+            case NodeFactChangeEvent.Accepted(node, _) => dataSourceRepository.onNewNode(node.id)
+            case _                                     => ZIO.unit
+          }
         }
-      }
+      )
     )
-  )
+    .runNow
+
+  Cfg.nodeFactRepository
+    .registerChangeCallbackAction(
+      CoreNodeFactChangeEventCallback(
+        "update-datasource-node-tenants",
+        ev => {
+          ev.event match {
+            case NodeFactChangeEvent.Updated(old, next, _) if old.rudderSettings.security != next.rudderSettings.security =>
+              dataSourceRepository.onNodeTenantsChanged(next.id, old.rudderSettings.security)
+            case _                                                                                                        => ZIO.unit
+          }
+        }
+      )
+    )
+    .runNow
 
   given apiStatus: PluginStatus = pluginDef.status
 

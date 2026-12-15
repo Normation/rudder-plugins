@@ -49,6 +49,7 @@ import com.normation.rudder.facts.nodes.NodeFactRepository
 import com.normation.rudder.services.policies.InterpolatedValueCompiler
 import com.normation.rudder.tenants.ChangeContext
 import com.normation.rudder.tenants.QueryContext
+import com.normation.rudder.tenants.SecurityTag
 import com.normation.rudder.tenants.TenantReach
 import zio.*
 import zio.syntax.*
@@ -91,6 +92,17 @@ trait QueryDataSourceService {
   def clearAll(datasource: DataSource, cause: UpdateCause): IOResult[Set[NodeUpdateResult]]
 
   def clearOne(datasource: DataSource, nodeId: NodeId, cause: UpdateCause): IOResult[NodeUpdateResult]
+
+  /*
+   * A node changed tenants: its value is cleared when the datasource does not reach it anymore, and it is
+   * queried when the datasource now reaches it and runs on new nodes
+   */
+  def nodeTenantsChanged(
+      datasource: DataSource,
+      oldTag:     Option[SecurityTag],
+      nodeId:     NodeId,
+      cause:      UpdateCause
+  ): IOResult[NodeUpdateResult]
 }
 
 object QueryService {
@@ -345,6 +357,23 @@ class HttpQueryDataSourceService(
     factRepository.get(nodeId)(using QueryContext.systemQC).flatMap {
       case Some(node) if datasource.reach.reaches(node) => clearIfSet(datasource.id, node, cause)
       case _                                            => NodeUpdateResult.Unchanged(nodeId).succeed
+    }
+  }
+
+  override def nodeTenantsChanged(
+      datasource: DataSource,
+      oldTag:     Option[SecurityTag],
+      nodeId:     NodeId,
+      cause:      UpdateCause
+  ): IOResult[NodeUpdateResult] = {
+    factRepository.get(nodeId)(using QueryContext.systemQC).flatMap {
+      case Some(node) =>
+        (datasource.reach.reaches(oldTag), datasource.reach.reaches(node)) match {
+          case (true, false)                                                        => clearIfSet(datasource.id, node, cause)
+          case (false, true) if datasource.enabled && datasource.runParam.onNewNode => queryOne(datasource, nodeId, cause)
+          case _                                                                    => NodeUpdateResult.Unchanged(nodeId).succeed
+        }
+      case None       => NodeUpdateResult.Unchanged(nodeId).succeed
     }
   }
 

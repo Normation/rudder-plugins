@@ -1066,6 +1066,51 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
             res == Set(NodeUpdateResult.Updated(nodeC.id), NodeUpdateResult.Unchanged(nodeB.id)),
             rootAfter.map(_.properties) == Some(rootA.properties)
           )
+        },
+        test("clears the value of a node moved out of its tenants") {
+          val zoneB = Some(SecurityTag.ByTenants(Chunk(TenantId("zoneB"))))
+          val zoneC = Some(SecurityTag.ByTenants(Chunk(TenantId("zoneC"))))
+          val moved = NodeConfigData.fact1
+            .modify(_.rudderSettings.security)
+            .setTo(zoneC)
+            .modify(_.properties)
+            .setTo(Chunk(DataSource.nodeProperty("test-tenant-leave", "x".toConfigValue)))
+          val ds    = NewDataSource("test-tenant-leave", url = s"${REST_SERVER_URL}/single_node1", path = "").copy(security = zoneB)
+
+          for {
+            (_, repo) <- buildNodeRepo(Map(moved.id -> moved))
+            service    = new HttpQueryDataSourceService(
+                           repo,
+                           interpolation,
+                           noPostHook,
+                           () => alwaysEnforce.succeed,
+                           escapeUrlVariables = true
+                         )
+            res       <- service.nodeTenantsChanged(ds, zoneB, moved.id, cause)
+            after     <- repo.get(moved.id)(using QueryContext.systemQC)
+          } yield assertTrue(
+            res == NodeUpdateResult.Updated(moved.id),
+            after.exists(!_.properties.exists(_.name == "test-tenant-leave"))
+          )
+        },
+        test("queries a node moved into its tenants") {
+          val zoneB = Some(SecurityTag.ByTenants(Chunk(TenantId("zoneB"))))
+          val zoneC = Some(SecurityTag.ByTenants(Chunk(TenantId("zoneC"))))
+          val moved = NodeConfigData.fact1.modify(_.rudderSettings.security).setTo(zoneB)
+          val ds    = NewDataSource("test-tenant-enter", url = s"${REST_SERVER_URL}/single_node1", path = "").copy(security = zoneB)
+
+          for {
+            (_, repo) <- buildNodeRepo(NodeConfigData.allNodeFacts + (moved.id -> moved))
+            service    = new HttpQueryDataSourceService(
+                           repo,
+                           interpolation,
+                           noPostHook,
+                           () => alwaysEnforce.succeed,
+                           escapeUrlVariables = true
+                         )
+            entered   <- service.nodeTenantsChanged(ds, zoneC, moved.id, cause)
+            stayed    <- service.nodeTenantsChanged(ds, zoneB, moved.id, cause)
+          } yield assertTrue(entered == NodeUpdateResult.Updated(moved.id), stayed == NodeUpdateResult.Unchanged(moved.id))
         }
       )
     )
