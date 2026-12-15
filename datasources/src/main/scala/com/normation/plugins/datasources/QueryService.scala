@@ -37,7 +37,6 @@
 
 package com.normation.plugins.datasources
 
-import cats.data.NonEmptyList
 import com.normation.errors.*
 import com.normation.inventory.domain.NodeId
 import com.normation.rudder.domain.policies.GlobalPolicyMode
@@ -58,10 +57,10 @@ import zio.syntax.*
  * This file contain the high level logic to update
  * datasources by name:
  * - get the datasource by name,
- * - get the list of nodes to update and there context,
+ * - get the list of nodes to update and their context,
  * - update all nodes
- * - (event log are generated because we are just changing node properties,
- *   so same behaviour)
+ * - (event logs are generated because we are just changing node properties,
+ *   so same behavior)
  * - trigger a regeneration if there was at least one change
  */
 trait QueryDataSourceService {
@@ -70,16 +69,11 @@ trait QueryDataSourceService {
    * Here, we query the provided datasource and update
    * all the node with the correct logic.
    *
-   * An other service is in charge to retrieve the datasource by
+   * Another service is in charge to retrieve the datasource by
    * name, and correctly handle the case where the datasource was
    * deleted.
    */
   def queryAll(datasource: DataSource, cause: UpdateCause): IOResult[Set[NodeUpdateResult]]
-
-  /**
-   * A version that use provided nodeinfo to only query a subpart of nodes
-   */
-  def querySubset(datasource: DataSource, info: PartialNodeUpdate, cause: UpdateCause): IOResult[Set[NodeUpdateResult]]
 
   /**
    * A version that only query one node - do not use if you want to query several nodes
@@ -183,22 +177,6 @@ class HttpQueryDataSourceService(
         ),
       s"All nodes data updated from data source '${datasource.name.value}' (${datasource.id.value})",
       s"Error when fetching data from data source '${datasource.name.value}' (${datasource.id.value}) for all nodes"
-    )
-  }
-
-  override def querySubset(
-      datasource: DataSource,
-      info:       PartialNodeUpdate,
-      cause:      UpdateCause
-  ): IOResult[Set[NodeUpdateResult]] = {
-    query[Set[NodeUpdateResult]](
-      s"fetch data for a set of ${info.nodes.size}",
-      datasource,
-      cause,
-      (d: DataSourceType.HTTP) => querySubsetByNode(datasource.id, d, globalPolicyMode, info, cause, onUpdatedHook),
-      (d: DataSourceType.HTTP) => querySubsetByNode(datasource.id, d, globalPolicyMode, info, cause, onUpdatedHook),
-      s"Requested nodes data updated from data source '${datasource.name.value}' (${datasource.id.value})",
-      s"Error when fetching data from data source '${datasource.name.value}' (${datasource.id.value}) for requested nodes"
     )
   }
 
@@ -318,24 +296,6 @@ class HttpQueryDataSourceService(
         .withParallelism(datasource.maxParallelRequest)
     }
 
-    // transform a List[Either[RudderError, A]] into a ZIO[R, Accumulated, Set[A]]
-    def accumulateErrors(
-        inputs: List[Either[RudderError, NodeUpdateResult]]
-    ): ZIO[Any, Accumulated[RudderError], Set[NodeUpdateResult]] = {
-      val (errors, success) = inputs.foldLeft((List.empty[RudderError], Set.empty[NodeUpdateResult])) {
-        case ((errors, success), current) =>
-          current match {
-            case Right(s) => (errors, success + s)
-            case Left(e)  => (e :: errors, success)
-          }
-      }
-
-      errors match {
-        case Nil       => success.succeed
-        case h :: tail => Accumulated(NonEmptyList(h, tail)).fail
-      }
-    }
-
     // give a timeout for the whole tasks sufficiently large, but that won't overlap too much on following runs
     val timeout = datasource.requestTimeOut
 
@@ -343,18 +303,18 @@ class HttpQueryDataSourceService(
     val nodes = info.nodes.filter { case (_, v) => v.rudderSettings.state.isEnabled }
 
     for {
-      mode         <- globalPolicyMode()
-      _            <- DataSourceLoggerPure.trace(s"Start querying data for ${nodes.size} nodes")
-      updated      <- tasks(nodes, info.policyServers, mode)
-                        .timeout(timeout)
-                        .notOptional(
-                          s"Timeout error after ${zio.Duration.fromJava(timeout).render}"
-                        )
-                        .timed
-      _            <- DataSourceLoggerPure.trace(s"Done querying data for ${nodes.size} nodes in ${updated._1.toString}")
+      mode              <- globalPolicyMode()
+      _                 <- DataSourceLoggerPure.trace(s"Start querying data for ${nodes.size} nodes")
+      (duration, tasks) <- tasks(nodes, info.policyServers, mode)
+                             .timeout(timeout)
+                             .notOptional(
+                               s"Timeout error after ${zio.Duration.fromJava(timeout).render}"
+                             )
+                             .timed
+      _                 <- DataSourceLoggerPure.trace(s"Done querying data for ${nodes.size} nodes in ${duration.render}")
       // execute hooks
-      _            <- onUpdatedHook(updated._2.collect { case Right(NodeUpdateResult.Updated(id)) => id }.toSet, cause)
-      gatherErrors <- accumulateErrors(updated._2)
+      _                 <- onUpdatedHook(tasks.collect { case Right(NodeUpdateResult.Updated(id)) => id }.toSet, cause)
+      gatherErrors      <- tasks.accumulatePure(identity).map(_.toSet).toIO
     } yield {
       gatherErrors
     }
