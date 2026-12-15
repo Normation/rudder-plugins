@@ -68,6 +68,7 @@ class RestDataSourceTest extends Specification {
   val mockTenants    = new MockTenants()
   val mockNodes      = new MockNodes(mockTenants)
   val dataSourceApi9 = new DataSourceApiImpl(
+    new TenantDataSourceRepository(mockTenants.checkTenant, datasourceRepo),
     datasourceRepo,
     mockNodes.nodeFactRepo,
     restTestSetUp.uuidGen

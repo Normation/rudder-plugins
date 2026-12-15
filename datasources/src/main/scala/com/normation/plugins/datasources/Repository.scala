@@ -44,7 +44,7 @@ import com.normation.plugins.PluginStatus
 import com.normation.plugins.datasources.DataSourceSchedule.*
 import com.normation.rudder.db.Doobie
 import com.normation.rudder.facts.nodes.CoreNodeFact
-import com.normation.rudder.tenants.ChangeContext
+import com.normation.rudder.tenants.*
 import com.normation.utils.StringUuidGenerator
 import com.normation.zio.*
 import doobie.*
@@ -85,8 +85,6 @@ trait DataSourceRepository {
    * as soon as the datasource is defined, even if disabled,
    * the property can not be interactively managed.
    */
-  def getAllIds: IOResult[Set[DataSourceId]]
-
   def getAll: IOResult[Map[DataSourceId, DataSource]]
 
   def get(id: DataSourceId): IOResult[Option[DataSource]]
@@ -101,8 +99,6 @@ trait DataSourceRepository {
  * Everything here acts on the nodes a datasource reaches, whoever asked for it.
  */
 trait LiveDataSourceRepository {
-
-  def getAllIds: IOResult[Set[DataSourceId]]
 
   def getAll: IOResult[Map[DataSourceId, DataSource]]
 
@@ -124,6 +120,30 @@ trait LiveDataSourceRepository {
 
   // fetch data for one node of an enabled datasource
   def refreshNode(nodeId: NodeId, datasourceId: DataSourceId, cause: UpdateCause): IOResult[Unit]
+}
+
+/*
+ * Tenant-aware repository proxy for access to datasources with API, as per ADR 28945-tenant-filtering-repository-proxies
+ */
+class TenantDataSourceRepository(checkTenant: TenantCheckLogic, underlying: LiveDataSourceRepository) {
+
+  def getAll(using qc: QueryContext): IOResult[List[DataSource]] = {
+    underlying.getAll.map(sources => checkTenant.filter(sources.values.toList))
+  }
+
+  def get(id: DataSourceId)(using qc: QueryContext): IOResult[Option[DataSource]] = {
+    underlying.get(id).map(checkTenant.flatMap(_))
+  }
+
+  def save(source: DataSource)(using cc: ChangeContext): IOResult[DataSource] = {
+    checkTenant.manageSave(source, underlying.get(source.id), Container.none)(ds => underlying.save(ds))
+  }
+
+  def delete(id: DataSourceId)(using cc: ChangeContext): IOResult[DataSourceId] = {
+    checkTenant.manageDelete(underlying.get(id), IfAbsent.fail(s"Data source ${id.value} does not exist.")) { _ =>
+      underlying.delete(id, UpdateCause(summon[ChangeContext]))
+    }
+  }
 }
 
 /*
@@ -156,8 +176,7 @@ trait DataSourceUpdateCallbacks {
  * Stored datasources which never run
  */
 class NoRunDataSourceRepository(backend: DataSourceRepository) extends LiveDataSourceRepository {
-  def getAllIds: IOResult[Set[DataSourceId]]             = backend.getAllIds
-  def getAll:    IOResult[Map[DataSourceId, DataSource]] = backend.getAll
+  def getAll: IOResult[Map[DataSourceId, DataSource]] = backend.getAll
   def get(id:                       DataSourceId): IOResult[Option[DataSource]] = backend.get(id)
   def save(source:                  DataSource): IOResult[DataSource] = backend.save(source)
   def delete(id:                    DataSourceId, cause:  UpdateCause): IOResult[DataSourceId] = backend.delete(id)
@@ -171,8 +190,6 @@ class MemoryDataSourceRepository extends DataSourceRepository {
   def print(s: String) = ZIO.consoleWith(_.printLine(s))
 
   private val sourcesRef = zio.Ref.make(Map[DataSourceId, DataSource]()).runNow
-
-  override def getAllIds: IOResult[Set[DataSourceId]] = sourcesRef.get.map(_.keySet)
 
   def getAll: IOResult[Map[DataSourceId, DataSource]] = sourcesRef.get
 
@@ -289,8 +306,6 @@ class DataSourceRepoImpl(
   ///         DB READ ONLY
   /// read only method are just forwarder to backend
   ///
-  override def getAllIds: IOResult[Set[DataSourceId]] = backend.getAllIds
-
   override def getAll: IOResult[Map[DataSourceId, DataSource]] = {
     DataSourceLoggerPure.ifDebugEnabled {
       (for {
@@ -465,10 +480,6 @@ class DataSourceJdbcRepository(
 ) extends DataSourceRepository {
 
   import doobie.*
-
-  override def getAllIds: IOResult[Set[DataSourceId]] = {
-    transactIOResult("Error when getting datasource IDs")(xa => DataSourceJdbcRepository.getIdsSQL.to[Set].transact(xa))
-  }
 
   override def getAll: IOResult[Map[DataSourceId, DataSource]] = {
     transactIOResult("Error when getting datasource")(xa => {

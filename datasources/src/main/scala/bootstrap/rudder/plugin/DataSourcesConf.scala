@@ -139,6 +139,7 @@ object DatasourcesConf extends RudderPluginModule {
   given apiStatus: PluginStatus = pluginDef.status
 
   val dataSourceApi9 = new DataSourceApiImpl(
+    new TenantDataSourceRepository(Cfg.tenantCheckLogic, dataSourceRepository),
     dataSourceRepository,
     Cfg.nodeFactRepository,
     Cfg.stringUuidGenerator

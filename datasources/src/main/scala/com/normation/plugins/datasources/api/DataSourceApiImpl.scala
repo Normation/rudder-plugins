@@ -49,6 +49,7 @@ import com.normation.plugins.datasources.FullDataSource
 import com.normation.plugins.datasources.LiveDataSourceRepository
 import com.normation.plugins.datasources.NodeUpdateResult
 import com.normation.plugins.datasources.RestResponseMessage
+import com.normation.plugins.datasources.TenantDataSourceRepository
 import com.normation.plugins.datasources.UpdateCause
 import com.normation.plugins.datasources.api.DataSourceApi as API
 import com.normation.rudder.api.ApiVersion
@@ -70,7 +71,8 @@ import zio.Chunk
 import zio.syntax.*
 
 class DataSourceApiImpl(
-    dataSourceRepo: LiveDataSourceRepository,
+    dataSourceRepo: TenantDataSourceRepository,
+    liveRepo:       LiveDataSourceRepository,
     nodeFactRepo:   NodeFactRepository,
     uuidGen:        StringUuidGenerator
 )(using status: PluginStatus)
@@ -110,7 +112,7 @@ class DataSourceApiImpl(
         authzToken: AuthzToken
     ): LiftResponse = {
       // reloadData OneNode All datasources
-      dataSourceRepo
+      liveRepo
         .refreshNode(NodeId(nodeId), UpdateCause(authzToken.qc.newCC()))
         .forkDaemon
         .as(s"Data for node '${nodeId}', for all configured data sources, is going to be updated")
@@ -129,7 +131,7 @@ class DataSourceApiImpl(
         authzToken:   AuthzToken
     ): LiftResponse = {
       // reloadData AllNodes One datasources
-      dataSourceRepo
+      liveRepo
         .refreshAllNodes(DataSourceId(datasourceId), UpdateCause(authzToken.qc.newCC()))
         .forkDaemon
         .as(s"Data for all nodes, for data source '${datasourceId}', are going to be updated")
@@ -149,7 +151,7 @@ class DataSourceApiImpl(
     ): LiftResponse = {
       val (datasourceId, nodeId) = ids
       // reloadData OneNode One datasource
-      dataSourceRepo
+      liveRepo
         .refreshNode(NodeId(nodeId), DataSourceId(datasourceId), UpdateCause(authzToken.qc.newCC()))
         .forkDaemon
         .as(s"Data for node '${nodeId}', for data source '${datasourceId}', is going to be updated")
@@ -212,7 +214,7 @@ class DataSourceApiImpl(
     val schema:                                                                                                DataSourceApi.ReloadAllDatasourcesAllNodes.type = API.ReloadAllDatasourcesAllNodes
     def process0(version: ApiVersion, path: ApiPath, req: Req, params: DefaultParams, authzToken: AuthzToken): LiftResponse                                    = {
       // reloadData All Nodes All Datasources
-      dataSourceRepo
+      liveRepo
         .refreshAll(UpdateCause(authzToken.qc.newCC()))
         .forkDaemon
         .as("Data for all nodes, for all configured data sources are going to be updated")
@@ -224,10 +226,9 @@ class DataSourceApiImpl(
     val schema:                                                                                                DataSourceApi.GetAllDataSources.type = API.GetAllDataSources
     def process0(version: ApiVersion, path: ApiPath, req: Req, params: DefaultParams, authzToken: AuthzToken): LiftResponse                         = {
       (for {
-        sources <- dataSourceRepo.getAll
+        sources <- dataSourceRepo.getAll(using authzToken.qc)
       } yield {
-        // only return datasources the caller's tenant scope can see (tenant isolation)
-        sources.values.filter(ds => authzToken.qc.accessGrant.canSee(ds.security)).map(_.transformInto[FullDataSource]).toList
+        sources.map(_.transformInto[FullDataSource])
       })
         .chainError("Could not get data sources")
         .toLiftResponseList(params, schema)
@@ -245,10 +246,8 @@ class DataSourceApiImpl(
         authzToken: AuthzToken
     ): LiftResponse = {
       (for {
-        // a datasource the caller can not see reads as "does not exist" (no existence oracle)
         source <- dataSourceRepo
-                    .get(DataSourceId(sourceId))
-                    .map(_.filter(ds => authzToken.qc.accessGrant.canSee(ds.security)))
+                    .get(DataSourceId(sourceId))(using authzToken.qc)
                     .notOptional(s"Data source ${sourceId} does not exist.")
       } yield {
         List(source.transformInto[FullDataSource])
@@ -268,19 +267,8 @@ class DataSourceApiImpl(
         authzToken: AuthzToken
     ): LiftResponse = {
       (for {
-        // refuse to delete a datasource the caller can not see (no cross-tenant delete, no existence oracle)
-        _      <- dataSourceRepo
-                    .get(DataSourceId(sourceId))
-                    .map(_.filter(ds => authzToken.qc.accessGrant.canSee(ds.security)))
-                    .notOptional(s"Data source ${sourceId} does not exist.")
-        source <- dataSourceRepo.delete(
-                    DataSourceId(sourceId),
-                    UpdateCause(
-                      authzToken.qc.newCC(
-                        Some(s"Deletion of datasource '${sourceId}' requested by API"),
-                        Some(ModificationId(uuidGen.newUuid))
-                      )
-                    )
+        source <- dataSourceRepo.delete(DataSourceId(sourceId))(using
+                    authzToken.qc.newCC(Some(s"Deletion of datasource '${sourceId}' requested by API"))
                   )
       } yield {
         RestResponseMessage(DataSourceId(sourceId), s"Data source ${sourceId} deleted")
@@ -294,11 +282,9 @@ class DataSourceApiImpl(
     def process0(version: ApiVersion, path: ApiPath, req: Req, params: DefaultParams, authzToken: AuthzToken): LiftResponse                        = {
       (for {
         source <- extractNewDataSource(req).toIO
-        // tag the new datasource with the caller's writable tenants (admin ⇒ None ⇒ unscoped/fleet-wide)
-        tagged  = source.copy(security = authzToken.qc.accessGrant.restrictToWrite.toSecurityTag)
-        _      <- dataSourceRepo.save(tagged)
+        saved  <- dataSourceRepo.save(source)(using authzToken.qc.newCC())
       } yield {
-        tagged.transformInto[FullDataSource]
+        saved.transformInto[FullDataSource]
       }).chainError(s"Could not create data source")
         .toLiftResponseOne(params, schema, None)
     }
@@ -315,20 +301,13 @@ class DataSourceApiImpl(
         authzToken: AuthzToken
     ): LiftResponse = {
       (for {
-        optBase  <- dataSourceRepo
-                      .get(DataSourceId(sourceId))
-        // a datasource the caller can not see reads as "does not exist" (no cross-tenant update / oracle)
-        base     <- optBase
-                      .filter(ds => authzToken.qc.accessGrant.canSee(ds.security))
-                      .notOptional(
-                        s"Cannot update data source '${sourceId}', because it does not exist"
-                      )
-        updated  <- extractDataSource(req, base).toIO
-        // the API never changes the tenant tag: preserve the existing one (set once, at create)
-        preserved = updated.copy(security = base.security)
-        _        <- dataSourceRepo.save(preserved)
+        base    <- dataSourceRepo
+                     .get(DataSourceId(sourceId))(using authzToken.qc)
+                     .notOptional(s"Cannot update data source '${sourceId}', because it does not exist")
+        updated <- extractDataSource(req, base).toIO
+        saved   <- dataSourceRepo.save(updated)(using authzToken.qc.newCC())
       } yield {
-        preserved.transformInto[FullDataSource]
+        saved.transformInto[FullDataSource]
       }).chainError(s"Could not update data source '${sourceId}'")
         .toLiftResponseOne(params, schema, None)
     }
