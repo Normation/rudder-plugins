@@ -2,20 +2,24 @@ module JsonEncoder exposing (..)
 
 import Json.Encode exposing (..)
 import Model exposing (..)
+import SecurityTag exposing (encodeSecurityTag)
 import Utils exposing (scheduleString)
 
 
 encodeDataSource : DataSource -> Value
 encodeDataSource datasource =
     object
-        [ ( "id", string datasource.id )
-        , ( "name", string datasource.name )
-        , ( "description", string datasource.description )
-        , ( "enabled", bool datasource.enabled )
-        , ( "updateTimeout", int datasource.updateTimeout )
-        , ( "type", encodeDataSourceType datasource.type_ )
-        , ( "runParameters", encodeRunParameters datasource.runParameters )
-        ]
+        ([ ( "id", string datasource.id )
+         , ( "name", string datasource.name )
+         , ( "description", string datasource.description )
+         , ( "enabled", bool datasource.enabled )
+         , ( "updateTimeout", int datasource.updateTimeout )
+         , ( "type", encodeDataSourceType datasource.type_ )
+         , ( "runParameters", encodeRunParameters datasource.runParameters )
+         ]
+            -- no tag on an update keeps the current one
+            ++ (datasource.security |> Maybe.map (\tag -> [ ( "security", encodeSecurityTag tag ) ]) |> Maybe.withDefault [])
+        )
 
 
 encodeSchedule : Schedule -> Value

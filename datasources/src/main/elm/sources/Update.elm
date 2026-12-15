@@ -9,7 +9,7 @@ import Utils exposing (errorMessage, nameToId)
 
 
 newDataSource =
-    DataSource "" "" "" True (5 * 60) (RunParameters False False (Schedule Scheduled 30)) (HTTP (HTTPType "" GET "" True [] 30 [] ByNode 10 Delete))
+    DataSource "" "" "" True (5 * 60) (RunParameters False False (Schedule Scheduled 30)) (HTTP (HTTPType "" GET "" True [] 30 [] ByNode 10 Delete)) Nothing
 
 
 update : Msg -> Model -> ( Model, Cmd Msg )
