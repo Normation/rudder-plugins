@@ -1390,7 +1390,8 @@ class RudderJwtAuthenticationConverter(
               ApiAccountId(jwt.getId),
               ApiAccountKind.PublicApi(apiAuthz, expiration),
               ApiAccountName(jwt.getId),
-              AccountToken(Some(ApiTokenHash.fromHashValue(jwt.getTokenValue)), created),
+              Some(ApiTokenHash.fromHashValue(jwt.getTokenValue).schemaVersion),
+              created,
               "",
               isEnabled = true,                    // always enabled at that point, since the token is valid
               created,

@@ -49,6 +49,7 @@ import com.normation.rudder.users.RudderAccount
 import com.normation.rudder.users.RudderUserDetail
 import com.normation.rudder.users.UserStatus
 import com.normation.zio.UnsafeRun
+import io.scalaland.chimney.syntax.*
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 import org.junit.runner.RunWith
@@ -79,7 +80,7 @@ class TestCache extends Specification {
   private val TOKEN_EXP3     = Instant.ofEpochSecond(20 * 60)
 
   private def apiAccount(s: String) = {
-    ApiAccount(
+    ApiAccountWithToken(
       ApiAccountId(s),
       ApiAccountKind.PublicApi(ApiAuthorization.RW, ApiAccountExpirationPolicy.NeverExpire),
       ApiAccountName(s),
@@ -93,7 +94,7 @@ class TestCache extends Specification {
   }
 
   private def rudderUserDetails(s: String) = RudderUserDetail(
-    RudderAccount.Api(apiAccount(s)),
+    RudderAccount.Api(apiAccount(s).transformInto[ApiAccount]),
     UserStatus.Active,
     Set(),
     ApiAuthorization.RW,

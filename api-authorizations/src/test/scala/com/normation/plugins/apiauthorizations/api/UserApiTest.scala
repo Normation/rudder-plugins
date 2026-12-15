@@ -11,6 +11,7 @@ import com.normation.rudder.rest.RestTestSetUp
 import com.normation.rudder.rest.TraitTestApiFromYamlFiles
 import com.normation.rudder.tenants.TenantAccessGrant
 import com.normation.rudder.users.*
+import io.scalaland.chimney.syntax.*
 import java.nio.file.Files
 import java.time.Instant
 import java.time.ZoneOffset
@@ -33,7 +34,7 @@ class UserApiTest extends ZIOSpecDefault {
 
   val accountCreationDate = Instant.parse("2023-10-10T10:10:10.000Z")
   val accounts            = Map(
-    ApiAccountId("user1") -> ApiAccount(
+    ApiAccountId("user1") -> ApiAccountWithToken(
       ApiAccountId("user1"),
       ApiAccountKind.System, // so that we have access to the plugin endpoints
       ApiAccountName("user1"),
@@ -51,7 +52,7 @@ class UserApiTest extends ZIOSpecDefault {
   val userService: UserService = new UserService {
     // use an user that has access to the api, we do not test authorization checks in this file
     val user1 = new AuthenticatedUser {
-      override val account: RudderAccount = RudderAccount.Api(accounts(ApiAccountId("user1")))
+      override val account: RudderAccount = RudderAccount.Api(accounts(ApiAccountId("user1")).transformInto[ApiAccount])
       override def checkRights(auth: AuthorizationType) = true
       override def authz:       Rights            = Rights.AnyRights
       override def apiAuthz:    ApiAuthorization  = ApiAuthorization.RW
