@@ -1,0 +1,1728 @@
+description: Admin lists every datasource, sorted by id
+user: admin
+method: GET
+url: /api/latest/datasources
+response:
+  code: 200
+  content: >-
+    {
+      "action" : "getAllDataSources",
+      "result" : "success",
+      "data" : {
+        "datasources" : [
+          {
+            "id" : "ds-admin",
+            "name" : "",
+            "description" : "",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : false,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false
+          },
+          {
+            "id" : "ds-open-ro",
+            "name" : "",
+            "description" : "",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : false,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : "open-ro"
+          },
+          {
+            "id" : "ds-open-rw",
+            "name" : "",
+            "description" : "",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : false,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : "open-rw"
+          },
+          {
+            "id" : "ds-zone-a",
+            "name" : "",
+            "description" : "",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : false,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : {
+              "tenants" : [
+                "zoneA"
+              ]
+            }
+          },
+          {
+            "id" : "ds-zone-b",
+            "name" : "",
+            "description" : "",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : false,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : {
+              "tenants" : [
+                "zoneB"
+              ]
+            }
+          }
+        ]
+      }
+    }
+---
+description: zoneA lists the open datasources and its own
+user: zoneA
+method: GET
+url: /api/latest/datasources
+response:
+  code: 200
+  content: >-
+    {
+      "action" : "getAllDataSources",
+      "result" : "success",
+      "data" : {
+        "datasources" : [
+          {
+            "id" : "ds-open-ro",
+            "name" : "",
+            "description" : "",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : false,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : "open-ro"
+          },
+          {
+            "id" : "ds-open-rw",
+            "name" : "",
+            "description" : "",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : false,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : "open-rw"
+          },
+          {
+            "id" : "ds-zone-a",
+            "name" : "",
+            "description" : "",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : false,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : {
+              "tenants" : [
+                "zoneA"
+              ]
+            }
+          }
+        ]
+      }
+    }
+---
+description: zoneAB lists the open datasources and both of its zones
+user: zoneAB
+method: GET
+url: /api/latest/datasources
+response:
+  code: 200
+  content: >-
+    {
+      "action" : "getAllDataSources",
+      "result" : "success",
+      "data" : {
+        "datasources" : [
+          {
+            "id" : "ds-open-ro",
+            "name" : "",
+            "description" : "",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : false,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : "open-ro"
+          },
+          {
+            "id" : "ds-open-rw",
+            "name" : "",
+            "description" : "",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : false,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : "open-rw"
+          },
+          {
+            "id" : "ds-zone-a",
+            "name" : "",
+            "description" : "",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : false,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : {
+              "tenants" : [
+                "zoneA"
+              ]
+            }
+          },
+          {
+            "id" : "ds-zone-b",
+            "name" : "",
+            "description" : "",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : false,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : {
+              "tenants" : [
+                "zoneB"
+              ]
+            }
+          }
+        ]
+      }
+    }
+---
+description: zoneB, read-only, lists the open datasources and its own
+user: zoneB
+method: GET
+url: /api/latest/datasources
+response:
+  code: 200
+  content: >-
+    {
+      "action" : "getAllDataSources",
+      "result" : "success",
+      "data" : {
+        "datasources" : [
+          {
+            "id" : "ds-open-ro",
+            "name" : "",
+            "description" : "",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : false,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : "open-ro"
+          },
+          {
+            "id" : "ds-open-rw",
+            "name" : "",
+            "description" : "",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : false,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : "open-rw"
+          },
+          {
+            "id" : "ds-zone-b",
+            "name" : "",
+            "description" : "",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : false,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : {
+              "tenants" : [
+                "zoneB"
+              ]
+            }
+          }
+        ]
+      }
+    }
+---
+description: zoneC, a tenant that does not exist, lists only the open datasources
+user: zoneC
+method: GET
+url: /api/latest/datasources
+response:
+  code: 200
+  content: >-
+    {
+      "action" : "getAllDataSources",
+      "result" : "success",
+      "data" : {
+        "datasources" : [
+          {
+            "id" : "ds-open-ro",
+            "name" : "",
+            "description" : "",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : false,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : "open-ro"
+          },
+          {
+            "id" : "ds-open-rw",
+            "name" : "",
+            "description" : "",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : false,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : "open-rw"
+          }
+        ]
+      }
+    }
+---
+description: noTenant lists nothing
+user: noTenant
+method: GET
+url: /api/latest/datasources
+response:
+  code: 200
+  content: >-
+    {
+      "action" : "getAllDataSources",
+      "result" : "success",
+      "data" : {
+        "datasources" : []
+      }
+    }
+---
+description: zoneA gets its datasource
+user: zoneA
+method: GET
+url: /api/latest/datasources/ds-zone-a
+response:
+  code: 200
+  content: >-
+    {
+      "action" : "getDataSource",
+      "result" : "success",
+      "data" : {
+        "datasources" : [
+          [
+          {
+            "id" : "ds-zone-a",
+            "name" : "",
+            "description" : "",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : false,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : {
+              "tenants" : [
+                "zoneA"
+              ]
+            }
+          }
+          ]
+        ]
+      }
+    }
+---
+description: zoneA does not see a zoneB datasource
+user: zoneA
+method: GET
+url: /api/latest/datasources/ds-zone-b
+response:
+  code: 500
+  content: >-
+    {
+      "action" : "getDataSource",
+      "result" : "error",
+      "errorDetails" : "Could not get data sources from 'ds-zone-b'; cause was: Inconsistency: Data source ds-zone-b does not exist."
+    }
+---
+description: noTenant does not see an admin-only datasource
+user: noTenant
+method: GET
+url: /api/latest/datasources/ds-admin
+response:
+  code: 500
+  content: >-
+    {
+      "action" : "getDataSource",
+      "result" : "error",
+      "errorDetails" : "Could not get data sources from 'ds-admin'; cause was: Inconsistency: Data source ds-admin does not exist."
+    }
+---
+description: zoneA creates a datasource in its tenant
+user: zoneA
+method: PUT
+url: /api/latest/datasources
+headers:
+  - "Content-Type: application/json"
+body: >-
+  {
+    "id" : "ds-new-a",
+    "type" : {
+      "name" : "HTTP",
+      "parameters" : {}
+    },
+    "runParameters" : {}
+  }
+response:
+  code: 200
+  content: >-
+    {
+      "action" : "createDataSource",
+      "result" : "success",
+      "data" : {
+        "datasources" : [
+          {
+            "id" : "ds-new-a",
+            "name" : "",
+            "description" : "",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : true,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : {
+              "tenants" : [
+                "zoneA"
+              ]
+            }
+          }
+        ]
+      }
+    }
+---
+description: zoneA can not choose the tenants of what it creates
+user: zoneA
+method: PUT
+url: /api/latest/datasources
+headers:
+  - "Content-Type: application/json"
+body: >-
+  {
+    "id" : "ds-new-a-open",
+    "type" : {
+      "name" : "HTTP",
+      "parameters" : {}
+    },
+    "runParameters" : {},
+    "security" : "open-rw"
+  }
+response:
+  code: 200
+  content: >-
+    {
+      "action" : "createDataSource",
+      "result" : "success",
+      "data" : {
+        "datasources" : [
+          {
+            "id" : "ds-new-a-open",
+            "name" : "",
+            "description" : "",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : true,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : {
+              "tenants" : [
+                "zoneA"
+              ]
+            }
+          }
+        ]
+      }
+    }
+---
+description: zoneAB creates a datasource in both of its tenants
+user: zoneAB
+method: PUT
+url: /api/latest/datasources
+headers:
+  - "Content-Type: application/json"
+body: >-
+  {
+    "id" : "ds-new-ab",
+    "type" : {
+      "name" : "HTTP",
+      "parameters" : {}
+    },
+    "runParameters" : {}
+  }
+response:
+  code: 200
+  content: >-
+    {
+      "action" : "createDataSource",
+      "result" : "success",
+      "data" : {
+        "datasources" : [
+          {
+            "id" : "ds-new-ab",
+            "name" : "",
+            "description" : "",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : true,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : {
+              "tenants" : [
+                "zoneA",
+                "zoneB"
+              ]
+            }
+          }
+        ]
+      }
+    }
+---
+description: zoneA can not create a datasource with the id of one it does not see
+user: zoneA
+method: PUT
+url: /api/latest/datasources
+headers:
+  - "Content-Type: application/json"
+body: >-
+  {
+    "id" : "ds-zone-b",
+    "type" : {
+      "name" : "HTTP",
+      "parameters" : {}
+    },
+    "runParameters" : {}
+  }
+response:
+  code: 500
+  content: >-
+    {
+      "action" : "createDataSource",
+      "result" : "error",
+      "errorDetails" : "Could not create data source; cause was: Inconsistency: Object 'ds-zone-b' [zoneB] can't be modified by 'zoneA' (perm:tags:[zoneA])"
+    }
+---
+description: zoneB, read-only, can not create a datasource
+user: zoneB
+method: PUT
+url: /api/latest/datasources
+headers:
+  - "Content-Type: application/json"
+body: >-
+  {
+    "id" : "ds-new-b",
+    "type" : {
+      "name" : "HTTP",
+      "parameters" : {}
+    },
+    "runParameters" : {}
+  }
+response:
+  code: 500
+  content: >-
+    {
+      "action" : "createDataSource",
+      "result" : "error",
+      "errorDetails" : "Could not create data source; cause was: Inconsistency: Object 'ds-new-b' [*] can't be modified by 'zoneB' (perm:tags:[zoneB:r])"
+    }
+---
+description: zoneC can not create a datasource in a tenant that does not exist
+user: zoneC
+method: PUT
+url: /api/latest/datasources
+headers:
+  - "Content-Type: application/json"
+body: >-
+  {
+    "id" : "ds-new-c",
+    "type" : {
+      "name" : "HTTP",
+      "parameters" : {}
+    },
+    "runParameters" : {}
+  }
+response:
+  code: 500
+  content: >-
+    {
+      "action" : "createDataSource",
+      "result" : "error",
+      "errorDetails" : "Could not create data source; cause was: Inconsistency: Object 'ds-new-c' [*] can't be modified by 'zoneC' (perm:tags:[zoneC])"
+    }
+---
+description: noTenant can not create a datasource
+user: noTenant
+method: PUT
+url: /api/latest/datasources
+headers:
+  - "Content-Type: application/json"
+body: >-
+  {
+    "id" : "ds-new-none",
+    "type" : {
+      "name" : "HTTP",
+      "parameters" : {}
+    },
+    "runParameters" : {}
+  }
+response:
+  code: 500
+  content: >-
+    {
+      "action" : "createDataSource",
+      "result" : "error",
+      "errorDetails" : "Could not create data source; cause was: Inconsistency: Object 'ds-new-none' [*] can't be modified by 'noTenant' (perm:none)"
+    }
+---
+description: Admin creates a datasource with the given tenants
+user: admin
+method: PUT
+url: /api/latest/datasources
+headers:
+  - "Content-Type: application/json"
+body: >-
+  {
+    "id" : "ds-new-admin",
+    "type" : {
+      "name" : "HTTP",
+      "parameters" : {}
+    },
+    "runParameters" : {},
+    "security" : {
+      "tenants" : [
+        "zoneA",
+        "zoneB"
+      ]
+    }
+  }
+response:
+  code: 200
+  content: >-
+    {
+      "action" : "createDataSource",
+      "result" : "success",
+      "data" : {
+        "datasources" : [
+          {
+            "id" : "ds-new-admin",
+            "name" : "",
+            "description" : "",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : true,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : {
+              "tenants" : [
+                "zoneA",
+                "zoneB"
+              ]
+            }
+          }
+        ]
+      }
+    }
+---
+description: Admin can not create a datasource in a tenant that does not exist
+user: admin
+method: PUT
+url: /api/latest/datasources
+headers:
+  - "Content-Type: application/json"
+body: >-
+  {
+    "id" : "ds-new-admin-c",
+    "type" : {
+      "name" : "HTTP",
+      "parameters" : {}
+    },
+    "runParameters" : {},
+    "security" : {
+      "tenants" : [
+        "zoneC"
+      ]
+    }
+  }
+response:
+  code: 500
+  content: >-
+    {
+      "action" : "createDataSource",
+      "result" : "error",
+      "errorDetails" : "Could not create data source; cause was: Inconsistency: Object 'ds-new-admin-c' can not be created with tenant(s) 'zoneC' because they don't exist"
+    }
+---
+description: zoneA updates its datasource, the tag it sends is ignored
+user: zoneA
+method: POST
+url: /api/latest/datasources/ds-zone-a
+headers:
+  - "Content-Type: application/json"
+body: >-
+  {
+    "description" : "changed by zoneA",
+    "type" : {
+      "name" : "HTTP",
+      "parameters" : {}
+    },
+    "runParameters" : {},
+    "security" : "open-rw"
+  }
+response:
+  code: 200
+  content: >-
+    {
+      "action" : "updateDataSource",
+      "result" : "success",
+      "data" : {
+        "datasources" : [
+          {
+            "id" : "ds-zone-a",
+            "name" : "",
+            "description" : "changed by zoneA",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : false,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : {
+              "tenants" : [
+                "zoneA"
+              ]
+            }
+          }
+        ]
+      }
+    }
+---
+description: zoneA updates an open-rw datasource
+user: zoneA
+method: POST
+url: /api/latest/datasources/ds-open-rw
+headers:
+  - "Content-Type: application/json"
+body: >-
+  {
+    "description" : "changed by zoneA",
+    "type" : {
+      "name" : "HTTP",
+      "parameters" : {}
+    },
+    "runParameters" : {}
+  }
+response:
+  code: 200
+  content: >-
+    {
+      "action" : "updateDataSource",
+      "result" : "success",
+      "data" : {
+        "datasources" : [
+          {
+            "id" : "ds-open-rw",
+            "name" : "",
+            "description" : "changed by zoneA",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : false,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : "open-rw"
+          }
+        ]
+      }
+    }
+---
+description: zoneA can not update an open-ro datasource
+user: zoneA
+method: POST
+url: /api/latest/datasources/ds-open-ro
+headers:
+  - "Content-Type: application/json"
+body: >-
+  {
+    "description" : "changed by zoneA",
+    "type" : {
+      "name" : "HTTP",
+      "parameters" : {}
+    },
+    "runParameters" : {}
+  }
+response:
+  code: 500
+  content: >-
+    {
+      "action" : "updateDataSource",
+      "result" : "error",
+      "errorDetails" : "Could not update data source 'ds-open-ro'; cause was: Inconsistency: Object 'ds-open-ro' [open-ro] can't be modified by 'zoneA' (perm:tags:[zoneA])"
+    }
+---
+description: zoneB, read-only, can not update its datasource
+user: zoneB
+method: POST
+url: /api/latest/datasources/ds-zone-b
+headers:
+  - "Content-Type: application/json"
+body: >-
+  {
+    "description" : "changed by zoneB",
+    "type" : {
+      "name" : "HTTP",
+      "parameters" : {}
+    },
+    "runParameters" : {}
+  }
+response:
+  code: 500
+  content: >-
+    {
+      "action" : "updateDataSource",
+      "result" : "error",
+      "errorDetails" : "Could not update data source 'ds-zone-b'; cause was: Inconsistency: Object 'ds-zone-b' [zoneB] can't be modified by 'zoneB' (perm:tags:[zoneB:r])"
+    }
+---
+description: zoneA can not update a datasource it does not see
+user: zoneA
+method: POST
+url: /api/latest/datasources/ds-zone-b
+headers:
+  - "Content-Type: application/json"
+body: >-
+  {
+    "description" : "changed by zoneA",
+    "type" : {
+      "name" : "HTTP",
+      "parameters" : {}
+    },
+    "runParameters" : {}
+  }
+response:
+  code: 500
+  content: >-
+    {
+      "action" : "updateDataSource",
+      "result" : "error",
+      "errorDetails" : "Could not update data source 'ds-zone-b'; cause was: Inconsistency: Cannot update data source 'ds-zone-b', because it does not exist"
+    }
+---
+description: Admin can not narrow the tenants of a datasource
+user: admin
+method: POST
+url: /api/latest/datasources/ds-new-admin
+headers:
+  - "Content-Type: application/json"
+body: >-
+  {
+    "description" : "",
+    "type" : {
+      "name" : "HTTP",
+      "parameters" : {}
+    },
+    "runParameters" : {},
+    "security" : {
+      "tenants" : [
+        "zoneA"
+      ]
+    }
+  }
+response:
+  code: 500
+  content: >-
+    {
+      "action" : "updateDataSource",
+      "result" : "error",
+      "errorDetails" : "Could not update data source 'ds-new-admin'; cause was: Inconsistency: Security tag of object 'ds-new-admin' can not change from '[zoneA,zoneB]' to '[zoneA]': visibility can only grow (add tenants, or open the object), never shrink. To narrow the scope, create a new object with the wanted tenant list"
+    }
+---
+description: Admin keeps the tenants of a datasource when the update has no tag
+user: admin
+method: POST
+url: /api/latest/datasources/ds-zone-b
+headers:
+  - "Content-Type: application/json"
+body: >-
+  {
+    "description" : "changed by admin",
+    "type" : {
+      "name" : "HTTP",
+      "parameters" : {}
+    },
+    "runParameters" : {}
+  }
+response:
+  code: 200
+  content: >-
+    {
+      "action" : "updateDataSource",
+      "result" : "success",
+      "data" : {
+        "datasources" : [
+          {
+            "id" : "ds-zone-b",
+            "name" : "",
+            "description" : "changed by admin",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : false,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : {
+              "tenants" : [
+                "zoneB"
+              ]
+            }
+          }
+        ]
+      }
+    }
+---
+description: Admin widens the tenants of a datasource
+user: admin
+method: POST
+url: /api/latest/datasources/ds-new-admin
+headers:
+  - "Content-Type: application/json"
+body: >-
+  {
+    "description" : "",
+    "type" : {
+      "name" : "HTTP",
+      "parameters" : {}
+    },
+    "runParameters" : {},
+    "security" : "open-ro"
+  }
+response:
+  code: 200
+  content: >-
+    {
+      "action" : "updateDataSource",
+      "result" : "success",
+      "data" : {
+        "datasources" : [
+          {
+            "id" : "ds-new-admin",
+            "name" : "",
+            "description" : "",
+            "type" : {
+              "name" : "HTTP",
+              "parameters" : {
+                "url" : "",
+                "headers" : [],
+                "params" : [],
+                "path" : "",
+                "checkSsl" : true,
+                "maxParallelReq" : 10,
+                "requestTimeout" : 300,
+                "requestMethod" : "GET",
+                "requestMode" : {
+                  "name" : "byNode"
+                },
+                "onMissing" : {
+                  "name" : "delete"
+                }
+              }
+            },
+            "runParameters" : {
+              "onGeneration" : false,
+              "onNewNode" : false,
+              "schedule" : {
+                "type" : "notscheduled",
+                "duration" : 300
+              }
+            },
+            "updateTimeout" : 300,
+            "enabled" : false,
+            "security" : "open-ro"
+          }
+        ]
+      }
+    }
+---
+description: zoneA reloads its datasource
+user: zoneA
+method: POST
+url: /api/latest/datasources/reload/ds-zone-a
+response:
+  code: 200
+  content: >-
+    {
+      "action" : "reloadOneDatasourceAllNodes",
+      "result" : "success",
+      "data" : "Data for all nodes, for data source 'ds-zone-a', are going to be updated"
+    }
+---
+description: zoneA reloads an open-rw datasource
+user: zoneA
+method: POST
+url: /api/latest/datasources/reload/ds-open-rw
+response:
+  code: 200
+  content: >-
+    {
+      "action" : "reloadOneDatasourceAllNodes",
+      "result" : "success",
+      "data" : "Data for all nodes, for data source 'ds-open-rw', are going to be updated"
+    }
+---
+description: zoneA can not reload an open-ro datasource
+user: zoneA
+method: POST
+url: /api/latest/datasources/reload/ds-open-ro
+response:
+  code: 500
+  content: >-
+    {
+      "action" : "reloadOneDatasourceAllNodes",
+      "result" : "error",
+      "errorDetails" : "Object 'ds-open-ro' [open-ro] can't be modified by 'zoneA' (perm:tags:[zoneA])"
+    }
+---
+description: zoneA can not reload a zoneB datasource
+user: zoneA
+method: POST
+url: /api/latest/datasources/reload/ds-zone-b
+response:
+  code: 500
+  content: >-
+    {
+      "action" : "reloadOneDatasourceAllNodes",
+      "result" : "error",
+      "errorDetails" : "Object 'ds-zone-b' [zoneB] can't be modified by 'zoneA' (perm:tags:[zoneA])"
+    }
+---
+description: zoneA reloads its datasource on its node
+user: zoneA
+method: POST
+url: /api/latest/datasources/reload/ds-zone-a/node/node1
+response:
+  code: 200
+  content: >-
+    {
+      "action" : "reloadOneDatasourceOneNode",
+      "result" : "success",
+      "data" : "Data for node 'node1', for data source 'ds-zone-a', is going to be updated"
+    }
+---
+description: zoneA reloads all datasources, the ones it can not change are skipped
+user: zoneA
+method: POST
+url: /api/latest/datasources/reload/node
+response:
+  code: 200
+  content: >-
+    {
+      "action" : "reloadAllDatasourcesAllNodes",
+      "result" : "success",
+      "data" : "Data for all nodes, for all configured data sources are going to be updated"
+    }
+---
+description: zoneA clears its datasource
+user: zoneA
+method: POST
+url: /api/latest/datasources/clear/ds-zone-a
+response:
+  code: 200
+  content: >-
+    {
+      "action" : "clearValueOneDatasourceAllNodes",
+      "result" : "success",
+      "data" : "Data for all nodes, for data source 'ds-zone-a', cleared"
+    }
+---
+description: zoneA clears its datasource on its node
+user: zoneA
+method: POST
+url: /api/latest/datasources/clear/ds-zone-a/node/node1
+response:
+  code: 200
+  content: >-
+    {
+      "action" : "clearValueOneDatasourceOneNode",
+      "result" : "success",
+      "data" : "Data for node 'node1', for data source 'ds-zone-a', cleared"
+    }
+---
+description: zoneB, read-only, can not clear its datasource
+user: zoneB
+method: POST
+url: /api/latest/datasources/clear/ds-zone-b
+response:
+  code: 500
+  content: >-
+    {
+      "action" : "clearValueOneDatasourceAllNodes",
+      "result" : "error",
+      "errorDetails" : "Could not clear data source property 'ds-zone-b'; cause was: Inconsistency: Object 'ds-zone-b' [zoneB] can't be modified by 'zoneB' (perm:tags:[zoneB:r])"
+    }
+---
+description: noTenant can not clear on a node it does not see
+user: noTenant
+method: POST
+url: /api/latest/datasources/clear/ds-open-rw/node/node1
+response:
+  code: 500
+  content: >-
+    {
+      "action" : "clearValueOneDatasourceOneNode",
+      "result" : "error",
+      "errorDetails" : "Could not clear data source property 'ds-open-rw'; cause was: Inconsistency: Node with ID 'node1' was not found"
+    }
+---
+description: zoneB, read-only, can not delete its datasource
+user: zoneB
+method: DELETE
+url: /api/latest/datasources/ds-zone-b
+response:
+  code: 500
+  content: >-
+    {
+      "action" : "deleteDataSource",
+      "result" : "error",
+      "errorDetails" : "Could not delete data sources 'ds-zone-b'; cause was: Inconsistency: Object 'ds-zone-b' can't be deleted by zoneB"
+    }
+---
+description: zoneA can not delete an open-ro datasource
+user: zoneA
+method: DELETE
+url: /api/latest/datasources/ds-open-ro
+response:
+  code: 500
+  content: >-
+    {
+      "action" : "deleteDataSource",
+      "result" : "error",
+      "errorDetails" : "Could not delete data sources 'ds-open-ro'; cause was: Inconsistency: Object 'ds-open-ro' can't be deleted by zoneA"
+    }
+---
+description: zoneA deletes its datasource
+user: zoneA
+method: DELETE
+url: /api/latest/datasources/ds-new-a
+response:
+  code: 200
+  content: >-
+    {
+      "action" : "deleteDataSource",
+      "result" : "success",
+      "data" : {
+        "datasources" : [
+          {
+            "id" : "ds-new-a",
+            "message" : "Data source ds-new-a deleted"
+          }
+        ]
+      }
+    }

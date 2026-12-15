@@ -126,7 +126,7 @@ class TenantDataSourceRepository(
 ) {
 
   def getAll(using qc: QueryContext): IOResult[List[DataSource]] = {
-    underlying.getAll.map(sources => checkTenant.filter(sources.values.toList))
+    underlying.getAll.map(sources => checkTenant.filter(sources.values.toList.sortBy(_.id.value)))
   }
 
   def get(id: DataSourceId)(using qc: QueryContext): IOResult[Option[DataSource]] = {
