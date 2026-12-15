@@ -988,19 +988,20 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
     suite("The http service for a datasource in a tenant")(
       for {
         (_, infos) <- buildNodeRepo(NodeConfigData.allNodeFacts + (node1.id -> node1))
-        http        = new HttpQueryDataSourceService(infos, interpolation, noPostHook, () => alwaysEnforce.succeed)
+        http        =
+          new HttpQueryDataSourceService(infos, interpolation, noPostHook, () => alwaysEnforce.succeed, escapeUrlVariables = true)
       } yield Chunk(
         test("the root policyServer is in a tenant not visible to the nodes") {
           infos
             .get(node1.rudderSettings.policyServerId)(using QueryContext(actor, TenantAccessGrant.fromSecurityScope(zoneA)))
             .map(ps => assertTrue(ps.isEmpty))
         },
-        test("updates all its nodes when the root policyServer is in a tenant not visible to the nodes") {
+        test("updates all its nodes when the root policyServer is not even in the node tenants") {
           http
             .queryAll(datasource("test-tenant-all"), cause)
             .map(res => assertTrue(res == Set(NodeUpdateResult.Updated(node1.id))))
         },
-        test("updates one of its nodes when the root policyServer is in a tenant not visible to the node") {
+        test("updates one of its nodes when the root policyServer is not even in the node's tenants") {
           http
             .queryOne(datasource("test-tenant-one"), node1.id, cause)
             .map(res => assertTrue(res == NodeUpdateResult.Updated(node1.id)))
@@ -1010,7 +1011,7 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
             .queryOne(datasource("test-tenant-skip"), root.id, cause)
             .map(res => assertTrue(res == NodeUpdateResult.Unchanged(root.id)))
         },
-        test("updates the nodes it reaches, whatever the tenants of the user who asked for it") {
+        test("updates the nodes for any matching datasource within the user tenants") {
           def tenants(ids: String*) = Some(SecurityTag.ByTenants(Chunk.fromIterable(ids.map(TenantId(_)))))
           val nodeC    = NodeConfigData.fact1.modify(_.rudderSettings.security).setTo(tenants("zoneC"))
           val nodeOpen = NodeConfigData.fact2.modify(_.rudderSettings.security).setTo(Some(SecurityTag.OpenRo))
@@ -1018,14 +1019,53 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
           val userAB   = UpdateCause(
             ChangeContext.newFor(actor, TenantAccessGrant.ByTenants(Chunk("zoneA", "zoneB").map(t => TenantAccess(TenantId(t)))))
           )
+          // user in zoneB can update ds in that zone, it can be visible in any other zone too
           val ds       = NewDataSource("test-tenant-reach", url = s"${REST_SERVER_URL}/single_node1", path = "")
             .copy(security = tenants("zoneB", "zoneC"))
 
           for {
             (_, repo) <- buildNodeRepo(List(rootA, nodeC, nodeOpen).map(n => (n.id, n)).toMap)
-            service    = new HttpQueryDataSourceService(repo, interpolation, noPostHook, () => alwaysEnforce.succeed)
+            service    = new HttpQueryDataSourceService(
+                           repo,
+                           interpolation,
+                           noPostHook,
+                           () => alwaysEnforce.succeed,
+                           escapeUrlVariables = true
+                         )
             res       <- service.queryAll(ds, userAB)
           } yield assertTrue(res == Set(NodeUpdateResult.Updated(nodeC.id), NodeUpdateResult.Updated(nodeOpen.id)))
+        },
+        test("clears the nodes for any matching datasource within the user tenants") {
+          def tenants(ids: String*) = Some(SecurityTag.ByTenants(Chunk.fromIterable(ids.map(TenantId(_)))))
+          def tagged(node: CoreNodeFact, zone: String, props: Chunk[NodeProperty]) = {
+            node.modify(_.rudderSettings.security).setTo(tenants(zone)).modify(_.properties).setTo(props)
+          }
+          // user in zoneB can clear ds in that zone, and on nodes where the ds is applied even in any other zone too (zoneC)
+          val value                                                                = Chunk(DataSource.nodeProperty("test-tenant-clear", "x".toConfigValue))
+          val rootA                                                                = tagged(root, "zoneA", value)
+          val nodeC                                                                = tagged(NodeConfigData.fact1, "zoneC", value)
+          val nodeB                                                                = tagged(NodeConfigData.fact2, "zoneB", Chunk.empty)
+          val userAB                                                               = UpdateCause(
+            ChangeContext.newFor(actor, TenantAccessGrant.ByTenants(Chunk("zoneA", "zoneB").map(t => TenantAccess(TenantId(t)))))
+          )
+          val ds                                                                   = NewDataSource("test-tenant-clear", url = s"${REST_SERVER_URL}/single_node1", path = "")
+            .copy(security = tenants("zoneB", "zoneC"))
+
+          for {
+            (_, repo) <- buildNodeRepo(List(rootA, nodeC, nodeB).map(n => (n.id, n)).toMap)
+            service    = new HttpQueryDataSourceService(
+                           repo,
+                           interpolation,
+                           noPostHook,
+                           () => alwaysEnforce.succeed,
+                           escapeUrlVariables = true
+                         )
+            res       <- service.clearAll(ds, userAB)
+            rootAfter <- repo.get(rootA.id)(using QueryContext.systemQC)
+          } yield assertTrue(
+            res == Set(NodeUpdateResult.Updated(nodeC.id), NodeUpdateResult.Unchanged(nodeB.id)),
+            rootAfter.map(_.properties) == Some(rootA.properties)
+          )
         }
       )
     )

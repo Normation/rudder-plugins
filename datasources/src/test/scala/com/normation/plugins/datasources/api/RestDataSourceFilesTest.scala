@@ -44,9 +44,14 @@ import com.normation.plugins.AlwaysEnabledPluginStatus
 import com.normation.plugins.datasources.*
 import com.normation.rudder.MockNodes
 import com.normation.rudder.MockTenants
+import com.normation.rudder.domain.policies.GlobalPolicyMode
+import com.normation.rudder.domain.policies.PolicyMode
+import com.normation.rudder.domain.policies.PolicyModeOverrides
 import com.normation.rudder.rest.RestTest
 import com.normation.rudder.rest.RestTestSetUp
 import com.normation.rudder.rest.TraitTestApiFromYamlFiles
+import com.normation.rudder.services.nodes.PropertyEngineServiceImpl
+import com.normation.rudder.services.policies.InterpolatedValueCompilerImpl
 import com.normation.zio.*
 import java.nio.file.Files
 import org.junit.runner.RunWith
@@ -64,8 +69,17 @@ class RestDataSourceFilesTest extends ZIOSpecDefault {
   val mockTenants    = new MockTenants()
   val mockNodes      = new MockNodes(mockTenants)
   val dataSourceApi9 = new DataSourceApiImpl(
-    new TenantDataSourceRepository(mockTenants.checkTenant, datasourceRepo),
-    datasourceRepo,
+    new TenantDataSourceRepository(
+      mockTenants.checkTenant,
+      datasourceRepo,
+      new HttpQueryDataSourceService(
+        mockNodes.nodeFactRepo,
+        new InterpolatedValueCompilerImpl(new PropertyEngineServiceImpl(List.empty)),
+        (_, _) => ZIO.unit,
+        () => ZIO.succeed(GlobalPolicyMode(PolicyMode.Enforce, PolicyModeOverrides.Always)),
+        escapeUrlVariables = true
+      )
+    ),
     mockNodes.nodeFactRepo,
     restTestSetUp.uuidGen
   )(using AlwaysEnabledPluginStatus)

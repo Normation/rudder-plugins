@@ -84,6 +84,13 @@ trait QueryDataSourceService {
    * We can delete a datasource on all nodes
    */
   def deleteAll(datasource: DataSourceId, cause: UpdateCause): IOResult[Set[NodeUpdateResult]]
+
+  /*
+   * Clear the datasource value on the nodes it reaches, or on one of them
+   */
+  def clearAll(datasource: DataSource, cause: UpdateCause): IOResult[Set[NodeUpdateResult]]
+
+  def clearOne(datasource: DataSource, nodeId: NodeId, cause: UpdateCause): IOResult[NodeUpdateResult]
 }
 
 object QueryService {
@@ -321,14 +328,37 @@ class HttpQueryDataSourceService(
   }
 
   override def deleteAll(datasource: DataSourceId, cause: UpdateCause): IOResult[Set[NodeUpdateResult]] = {
+    factRepository
+      .getAll()(using QueryContext.systemQC)
+      .flatMap(nodes => ZIO.foreach(nodes.values)(clear(datasource, _, cause)).map(_.toSet))
+  }
+
+  override def clearAll(datasource: DataSource, cause: UpdateCause): IOResult[Set[NodeUpdateResult]] = {
+    factRepository
+      .getAll()(using QueryContext.systemQC)
+      .flatMap(nodes =>
+        ZIO.foreach(nodes.values.filter(n => datasource.reach.reaches(n)))(clearIfSet(datasource.id, _, cause)).map(_.toSet)
+      )
+  }
+
+  override def clearOne(datasource: DataSource, nodeId: NodeId, cause: UpdateCause): IOResult[NodeUpdateResult] = {
+    factRepository.get(nodeId)(using QueryContext.systemQC).flatMap {
+      case Some(node) if datasource.reach.reaches(node) => clearIfSet(datasource.id, node, cause)
+      case _                                            => NodeUpdateResult.Unchanged(nodeId).succeed
+    }
+  }
+
+  // unlike deleteAll, a clear does not add an empty value to a node that has none
+  private def clearIfSet(datasource: DataSourceId, node: CoreNodeFact, cause: UpdateCause): IOResult[NodeUpdateResult] = {
+    if (node.properties.exists(_.name == datasource.value)) clear(datasource, node, cause)
+    else NodeUpdateResult.Unchanged(node.id).succeed
+  }
+
+  // only a value set by datasources is cleared, a user property with the same name is left alone
+  private def clear(datasource: DataSourceId, node: CoreNodeFact, cause: UpdateCause): IOResult[NodeUpdateResult] = {
     import com.normation.rudder.domain.properties.GenericProperty.*
-    val deleteProp = DataSource.nodeProperty(datasource.value, "".toConfigValue)
-    for {
-      nodes <- factRepository.getAll()(using QueryContext.systemQC)
-      res   <- ZIO.foreach(nodes.values)(node =>
-                 QueryService.updateNode(node, factRepository, Some(deleteProp), enforceSameOrigin = true)(using cause.cc)
-               )
-    } yield res.toSet
+    val clearProp = DataSource.nodeProperty(datasource.value, "".toConfigValue)
+    QueryService.updateNode(node, factRepository, Some(clearProp), enforceSameOrigin = true)(using cause.cc)
   }
 
   def queryNodeByNode(

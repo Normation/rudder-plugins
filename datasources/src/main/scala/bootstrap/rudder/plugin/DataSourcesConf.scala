@@ -101,15 +101,17 @@ object DatasourcesConf extends RudderPluginModule {
 
   lazy val regenerationHook = new OnUpdatedNodeRegenerate(RudderConfig.asyncDeploymentAgent)
 
+  lazy val queryService = new HttpQueryDataSourceService(
+    Cfg.nodeFactRepository,
+    Cfg.interpolationCompiler,
+    regenerationHook.hook,
+    () => Cfg.configService.rudder_global_policy_mode(),
+    escapeUrlVariables
+  )
+
   lazy val dataSourceRepository = new DataSourceRepoImpl(
     new DataSourceJdbcRepository(Cfg.doobie),
-    new HttpQueryDataSourceService(
-      Cfg.nodeFactRepository,
-      Cfg.interpolationCompiler,
-      regenerationHook.hook,
-      () => Cfg.configService.rudder_global_policy_mode(),
-      escapeUrlVariables
-    ),
+    queryService,
     Cfg.stringUuidGenerator,
     pluginStatusService
   )
@@ -139,8 +141,7 @@ object DatasourcesConf extends RudderPluginModule {
   given apiStatus: PluginStatus = pluginDef.status
 
   val dataSourceApi9 = new DataSourceApiImpl(
-    new TenantDataSourceRepository(Cfg.tenantCheckLogic, dataSourceRepository),
-    dataSourceRepository,
+    new TenantDataSourceRepository(Cfg.tenantCheckLogic, dataSourceRepository, queryService),
     Cfg.nodeFactRepository,
     Cfg.stringUuidGenerator
   )

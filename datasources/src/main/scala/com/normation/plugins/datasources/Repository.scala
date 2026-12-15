@@ -109,14 +109,8 @@ trait LiveDataSourceRepository {
   // also clears the values the datasource set on nodes
   def delete(id: DataSourceId, cause: UpdateCause): IOResult[DataSourceId]
 
-  // fetch data for all the nodes of all enabled datasources, and restart their schedule
-  def refreshAll(cause: UpdateCause): IOResult[Unit]
-
   // fetch data for all the nodes of an enabled datasource, and restart its schedule
   def refreshAllNodes(datasourceId: DataSourceId, cause: UpdateCause): IOResult[Unit]
-
-  // fetch data for one node from all enabled datasources
-  def refreshNode(nodeId: NodeId, cause: UpdateCause): IOResult[Unit]
 
   // fetch data for one node of an enabled datasource
   def refreshNode(nodeId: NodeId, datasourceId: DataSourceId, cause: UpdateCause): IOResult[Unit]
@@ -125,7 +119,11 @@ trait LiveDataSourceRepository {
 /*
  * Tenant-aware repository proxy for access to datasources with API, as per ADR 28945-tenant-filtering-repository-proxies
  */
-class TenantDataSourceRepository(checkTenant: TenantCheckLogic, underlying: LiveDataSourceRepository) {
+class TenantDataSourceRepository(
+    checkTenant: TenantCheckLogic,
+    underlying:  LiveDataSourceRepository,
+    fetch:       QueryDataSourceService
+) {
 
   def getAll(using qc: QueryContext): IOResult[List[DataSource]] = {
     underlying.getAll.map(sources => checkTenant.filter(sources.values.toList))
@@ -142,6 +140,47 @@ class TenantDataSourceRepository(checkTenant: TenantCheckLogic, underlying: Live
   def delete(id: DataSourceId)(using cc: ChangeContext): IOResult[DataSourceId] = {
     checkTenant.manageDelete(underlying.get(id), IfAbsent.fail(s"Data source ${id.value} does not exist.")) { _ =>
       underlying.delete(id, UpdateCause(summon[ChangeContext]))
+    }
+  }
+
+  def refreshAll()(using cc: ChangeContext): IOResult[Unit] = {
+    forEachWritable(id => refreshAllNodes(id))
+  }
+
+  def refreshAllNodes(id: DataSourceId)(using cc: ChangeContext): IOResult[Unit] = {
+    modify(id)(_ => underlying.refreshAllNodes(id, UpdateCause(summon[ChangeContext])).forkDaemon.unit)
+  }
+
+  def refreshNode(nodeId: NodeId)(using cc: ChangeContext): IOResult[Unit] = {
+    forEachWritable(id => refreshNode(nodeId, id))
+  }
+
+  def refreshNode(nodeId: NodeId, id: DataSourceId)(using cc: ChangeContext): IOResult[Unit] = {
+    modify(id)(_ => underlying.refreshNode(nodeId, id, UpdateCause(summon[ChangeContext])).forkDaemon.unit)
+  }
+
+  def clearAll(id: DataSourceId)(using cc: ChangeContext): IOResult[Set[NodeUpdateResult]] = {
+    modify(id)(ds => fetch.clearAll(ds, UpdateCause(summon[ChangeContext])))
+  }
+
+  def clearOne(id: DataSourceId, nodeId: NodeId)(using cc: ChangeContext): IOResult[NodeUpdateResult] = {
+    modify(id)(ds => fetch.clearOne(ds, nodeId, UpdateCause(summon[ChangeContext])))
+  }
+
+  private def modify[R](id: DataSourceId)(using cc: ChangeContext)(
+      action: ChangeContext ?=> DataSource => IOResult[R]
+  ): IOResult[R] = {
+    checkTenant.manageModify(underlying.get(id), IfAbsent.fail(s"Data source ${id.value} does not exist."))(action)
+  }
+
+  // enabled datasources not visible in query context are skipped
+  private def forEachWritable(action: DataSourceId => IOResult[Unit])(using cc: ChangeContext): IOResult[Unit] = {
+    underlying.getAll.flatMap { sources =>
+      ZIO.foreachDiscard(sources.values.filter(_.enabled).map(_.id)) { id =>
+        action(id).catchAll(err =>
+          DataSourceLoggerPure.debug(s"Data source '${id.value}' not refreshed for '${cc.actor.name}': ${err.fullMsg}")
+        )
+      }
     }
   }
 }
@@ -180,9 +219,7 @@ class NoRunDataSourceRepository(backend: DataSourceRepository) extends LiveDataS
   def get(id:                       DataSourceId): IOResult[Option[DataSource]] = backend.get(id)
   def save(source:                  DataSource): IOResult[DataSource] = backend.save(source)
   def delete(id:                    DataSourceId, cause:  UpdateCause): IOResult[DataSourceId] = backend.delete(id)
-  def refreshAll(cause:             UpdateCause): IOResult[Unit] = ZIO.unit
   def refreshAllNodes(datasourceId: DataSourceId, cause:  UpdateCause): IOResult[Unit] = ZIO.unit
-  def refreshNode(nodeId:           NodeId, cause:        UpdateCause): IOResult[Unit] = ZIO.unit
   def refreshNode(nodeId:           NodeId, datasourceId: DataSourceId, cause: UpdateCause): IOResult[Unit] = ZIO.unit
 }
 
@@ -407,21 +444,11 @@ class DataSourceRepoImpl(
     }
   }
 
-  override def refreshAll(cause: UpdateCause): IOResult[Unit] = {
-    DataSourceLoggerPure.info(s"Fetching data from data sources for all node because ${cause.actor.name} asked for it") *>
-    fetchAllNode(None, cause)
-  }
-
   override def refreshAllNodes(datasourceId: DataSourceId, cause: UpdateCause): IOResult[Unit] = {
     DataSourceLoggerPure.info(
       s"Fetching data from data source '${datasourceId.value}' for all node because ${cause.actor.name} asked for it"
     ) *>
-    fetchAllNode(Some(datasourceId), cause)
-  }
-
-  // just to factorise the same code
-  private def fetchAllNode(datasourceId: Option[DataSourceId], cause: UpdateCause) = {
-    foreachDatasourceScheduler(ds => ds.enabled && datasourceId.fold(true)(id => ds.id == id)) { dss =>
+    foreachDatasourceScheduler(ds => ds.enabled && ds.id == datasourceId) { dss =>
       // for that one, do a scheduler restart
       val msg = s"Refreshing data from data source ${dss.datasource.name.value} on user ${cause.actor.name} request"
       DataSourceLoggerPure.debug(msg) *>
@@ -429,22 +456,11 @@ class DataSourceRepoImpl(
     }
   }
 
-  override def refreshNode(nodeId: NodeId, cause: UpdateCause): IOResult[Unit] = {
-    DataSourceLoggerPure.info(
-      s"Fetching data from data source for node '${nodeId.value}' because '${cause.actor.name}' asked for it"
-    ) *>
-    fetchOneNode(nodeId, None, cause)
-  }
-
   override def refreshNode(nodeId: NodeId, datasourceId: DataSourceId, cause: UpdateCause): IOResult[Unit] = {
     DataSourceLoggerPure.info(
       s"Fetching data from data source for node '${nodeId.value}' because '${cause.actor.name}' asked for it"
     ) *>
-    fetchOneNode(nodeId, Some(datasourceId), cause)
-  }
-
-  private def fetchOneNode(nodeId: NodeId, datasourceId: Option[DataSourceId], cause: UpdateCause) = {
-    foreachDatasourceScheduler(ds => ds.enabled && datasourceId.fold(true)(id => ds.id == id)) { dss =>
+    foreachDatasourceScheduler(ds => ds.enabled && ds.id == datasourceId) { dss =>
       // for that one, no scheduler restart
       val msg =
         s"Fetching data for data source ${dss.datasource.name.value} (${dss.datasource.id.value}) for node '${nodeId.value}' on user '${cause.actor.name}' request"
