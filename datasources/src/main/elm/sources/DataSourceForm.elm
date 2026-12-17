@@ -6,6 +6,7 @@ import Html.Events exposing (onCheck, onClick, onInput)
 import List.Extra
 import Messages exposing (..)
 import Model exposing (..)
+import SecurityTag exposing (badgeSecurityTags)
 import String.Extra
 import Utils exposing (nameToId)
 
@@ -182,6 +183,7 @@ datasourceForm model datasource origin =
             [ div [ class "header-title" ]
                 [ h1 []
                     [ span attributeTitle [ text nameTitle ]
+                    , badgeSecurityTags datasource.security
                     , if datasource.enabled then
                         text ""
 

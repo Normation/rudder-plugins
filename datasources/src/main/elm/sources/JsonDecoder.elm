@@ -1,8 +1,9 @@
 module JsonDecoder exposing (..)
 
 import Json.Decode exposing (..)
-import Json.Decode.Pipeline exposing (required)
+import Json.Decode.Pipeline exposing (optional, required)
 import Model exposing (..)
+import SecurityTag exposing (decodeSecurityTag)
 
 
 headList : Decoder (List a) -> Decoder a
@@ -172,6 +173,7 @@ decodeDataSource =
         |> required "updateTimeout" int
         |> required "runParameters" decodeRunParameters
         |> required "type" decodeType
+        |> optional "security" (map Just decodeSecurityTag) Nothing
 
 
 decodeDelete : List String -> Decoder String

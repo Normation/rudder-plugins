@@ -6,6 +6,7 @@ import Html.Attributes exposing (..)
 import Html.Events exposing (onClick)
 import Messages exposing (..)
 import Model exposing (..)
+import SecurityTag exposing (badgeSecurityTags)
 
 
 dataSourceItem : DataSource -> Html Msg
@@ -13,6 +14,7 @@ dataSourceItem datasource =
     li [ onClick (SelectDataSource datasource) ]
         [ h4 [ class "no-margin" ]
             [ span [] [ text datasource.name ]
+            , badgeSecurityTags datasource.security
             ]
         , div [ class "detail-datasource" ] [ text datasource.id ]
         , div [ class "description-datasource" ] [ text datasource.description ]

@@ -42,18 +42,31 @@ import com.normation.eventlog.EventActor
 import com.normation.eventlog.ModificationId
 import com.normation.plugins.PluginStatus
 import com.normation.plugins.datasources.DataSourceSchedule.*
-import com.normation.rudder.domain.eventlog.*
+import com.normation.rudder.tenants.ChangeContext
+import com.normation.rudder.tenants.TenantAccessGrant
 import com.normation.zio.*
 import scala.annotation.nowarn
 import zio.*
 import zio.syntax.*
 
-final case class UpdateCause(
-    modId:                 ModificationId,
-    actor:                 EventActor,
-    reason:                Option[String],
-    triggeredByGeneration: Boolean = false
-)
+/*
+ * The context of every node change made by a datasource run, whoever triggered it: the trigger's actor,
+ * modification id and message, with all tenants. A run only changes the nodes its datasource reaches
+ * (`TenantReach`, every node on delete), and the write law, made for actors, would refuse some of them: all of
+ * them when tenants are disabled, open-ro ones otherwise.
+ */
+final class UpdateCause private (val cc: ChangeContext, val triggeredByGeneration: Boolean) {
+  def modId: ModificationId = cc.modId
+  def actor: EventActor     = cc.actor
+
+  def withMsg(msg: String): UpdateCause = new UpdateCause(cc.withMsg(msg), triggeredByGeneration)
+}
+
+object UpdateCause {
+  def apply(trigger: ChangeContext, triggeredByGeneration: Boolean = false): UpdateCause = {
+    new UpdateCause(trigger.copy(accessGrant = TenantAccessGrant.All), triggeredByGeneration)
+  }
+}
 
 /**
  * This object represent a stateful scheduler for fetching (or whatever action)
@@ -114,7 +127,9 @@ class DataSourceScheduler(
     // future update. So we catch all error and log them (in debug because they are (should) already log in error, we
     // only want to be sure to have them)
     val prog = (DataSourceLoggerPure.info(msg) *> DataSourceLoggerPure.trace(s"details: ${datasource}") *>
-      updateAll(UpdateCause(newUuid(), RudderEventActor, Some(msg)))).catchAll(err => DataSourceLoggerPure.debug(err.fullMsg))
+      updateAll(UpdateCause(ChangeContext.newForRudder(Some(msg), Some(newUuid()))))).catchAll(err =>
+      DataSourceLoggerPure.debug(err.fullMsg)
+    )
 
     for {
       s <- schedule
