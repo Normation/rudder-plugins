@@ -45,7 +45,6 @@ import com.normation.inventory.domain.NodeId
 import com.normation.plugins.*
 import com.normation.plugins.datasources.DataSourceSchedule.*
 import com.normation.plugins.datasources.ZioCmdbServer.ZioServerStarted
-import com.normation.rudder.domain.eventlog.*
 import com.normation.rudder.domain.policies.GlobalPolicyMode
 import com.normation.rudder.domain.policies.PolicyMode
 import com.normation.rudder.domain.policies.PolicyModeOverrides
@@ -56,7 +55,12 @@ import com.normation.rudder.facts.nodes.*
 import com.normation.rudder.services.nodes.PropertyEngineServiceImpl
 import com.normation.rudder.services.policies.InterpolatedValueCompilerImpl
 import com.normation.rudder.services.policies.NodeConfigData
+import com.normation.rudder.tenants.ChangeContext
 import com.normation.rudder.tenants.QueryContext
+import com.normation.rudder.tenants.SecurityTag
+import com.normation.rudder.tenants.TenantAccess
+import com.normation.rudder.tenants.TenantAccessGrant
+import com.normation.rudder.tenants.TenantId
 import com.normation.utils.StringUuidGeneratorImpl
 import com.normation.zio.*
 import com.softwaremill.quicklens.*
@@ -334,6 +338,7 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
 
   val actor = EventActor("Test-actor")
   def modId = ModificationId("test-id-@" + System.currentTimeMillis)
+  def cause = UpdateCause(ChangeContext.newFor(actor, TenantAccessGrant.All, modId = Some(modId)))
 
   implicit val qc: QueryContext = QueryContext.testQC
 
@@ -491,6 +496,7 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
       queryingLotOfNode,
       gettingANode,
       fullHttpService,
+      tenantHttpService,
       behavior404
     ) @@ TestAspect.afterAll(
       ZIO.serviceWithZIO[ZioCmdbServer.ZioServerStarted](_.fiber.interrupt.unit)
@@ -514,7 +520,7 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
         http              =
           new HttpQueryDataSourceService(infos, interpolation, noPostHook, () => alwaysEnforce.succeed, escapeUrlVariables = true)
         _                <- updates.set(Map())
-        res              <- http.queryAll(datasource, UpdateCause(modId, actor, None))
+        res              <- http.queryAll(datasource, cause)
         // let hooks happens - this is magical, it tells zio to let finish things started
         // before that duration before continuing
         u                <- TestClock.adjust(5.seconds) *> updates.get
@@ -605,7 +611,7 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
           cs_1   <- server.counterSuccess.get
           total_1 = ce_1 + cs_1
           // but asking for a direct update do the queries immediately - task need at least 1ms to notice it should run
-          _      <- dss.doActionAndSchedule(action(UpdateCause(ModificationId("plop"), RudderEventActor, None)).unit)
+          _      <- dss.doActionAndSchedule(action(UpdateCause(ChangeContext.newForRudder(modId = Some(ModificationId("plop"))))).unit)
           _      <- TestClock.adjust(1.second)
           _      <- queue.failIfNonEmpty
           ce_2   <- server.counterError.get
@@ -769,11 +775,11 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
                             )
         nodes0           <- infos.getAll()
         _                <- repos.save(datasource) // init
-        _                <- repos.onUserAskUpdateAllNodesFor(actor, id)
+        _                <- repos.refreshAllNodes(id, cause)
         // check nodes have the property now
         nodes1           <- infos.getAll()
         // now delete datasource
-        _                <- repos.delete(datasource.id, UpdateCause(ModificationId("test"), actor, None))
+        _                <- repos.delete(datasource.id, cause)
         // property must be deleted now
         nodes2           <- infos.getAll()
       } yield (nodes0, nodes1, nodes2)).flatMap((n0, n1, n2) => {
@@ -823,7 +829,7 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
             _       <- server.reset()
 
             // all node updated one time
-            res    <- updates.set(Map()) *> http.queryAll(ds, UpdateCause(modId, actor, None))
+            res    <- updates.set(Map()) *> http.queryAll(ds, cause)
             errors <- server.counterError.get
             maxPar <- server.maxPar.get
           } yield (nodeIds, res, errors, maxPar)).flatMap((nodeIds, res, errors, maxPar) => {
@@ -844,7 +850,7 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
             server  <- ZIO.service[ZioServerStarted].map(_.server)
             _       <- server.reset()
             // all node updated one time
-            res1    <- updates.set(Map()) *> http.queryAll(ds, UpdateCause(modId, actor, None))
+            res1    <- updates.set(Map()) *> http.queryAll(ds, cause)
             // let hooks happens - this is magical, it tells zio to let finish things started
             // before that duration before continuing
             res2    <- TestClock.adjust(5.seconds) *> updates.get
@@ -871,7 +877,7 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
             server  <- ZIO.service[ZioServerStarted].map(_.server)
             _       <- server.reset()
             // all node updated one time
-            res1    <- updates.set(Map()) *> http.queryAll(ds, UpdateCause(modId, actor, None))
+            res1    <- updates.set(Map()) *> http.queryAll(ds, cause)
             // let hooks happens - this is magical, it tells zio to let finish things started
             // before that duration before continuing
             res2    <- TestClock.adjust(5.seconds) *> updates.get
@@ -911,7 +917,7 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
               _       <- server.reset()
               // all node updated one time
               _       <- updates.set(Map())
-              res1    <- http.queryAll(ds, UpdateCause(modId, actor, None)).either
+              res1    <- http.queryAll(ds, cause).either
               // let hooks happens - this is magical, it tells zio to let finish things started
               // before that duration before continuing
               res2    <- TestClock.adjust(5.seconds) *> updates.get // only even nodes get a result
@@ -971,6 +977,145 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
     }
   }
 
+  def tenantHttpService: Spec[Scope & ZioServerStarted, RudderError] = {
+    val zoneA = Some(SecurityTag.ByTenants(Chunk(TenantId("zoneA"))))
+    val node1 = NodeConfigData.fact1.modify(_.rudderSettings.security).setTo(zoneA)
+
+    def datasource(name: String) = {
+      NewDataSource(name, url = s"${REST_SERVER_URL}/single_node1", path = "").copy(security = zoneA)
+    }
+
+    suite("The http service for a datasource in a tenant")(
+      for {
+        (_, infos) <- buildNodeRepo(NodeConfigData.allNodeFacts + (node1.id -> node1))
+        http        =
+          new HttpQueryDataSourceService(infos, interpolation, noPostHook, () => alwaysEnforce.succeed, escapeUrlVariables = true)
+      } yield Chunk(
+        test("the root policyServer is in a tenant not visible to the nodes") {
+          infos
+            .get(node1.rudderSettings.policyServerId)(using QueryContext(actor, TenantAccessGrant.fromSecurityScope(zoneA)))
+            .map(ps => assertTrue(ps.isEmpty))
+        },
+        test("updates all its nodes when the root policyServer is not even in the node tenants") {
+          http
+            .queryAll(datasource("test-tenant-all"), cause)
+            .map(res => assertTrue(res == Set(NodeUpdateResult.Updated(node1.id))))
+        },
+        test("updates one of its nodes when the root policyServer is not even in the node's tenants") {
+          http
+            .queryOne(datasource("test-tenant-one"), node1.id, cause)
+            .map(res => assertTrue(res == NodeUpdateResult.Updated(node1.id)))
+        },
+        test("skips a node outside of its tenants") {
+          http
+            .queryOne(datasource("test-tenant-skip"), root.id, cause)
+            .map(res => assertTrue(res == NodeUpdateResult.Unchanged(root.id)))
+        },
+        test("updates the nodes for any matching datasource within the user tenants") {
+          def tenants(ids: String*) = Some(SecurityTag.ByTenants(Chunk.fromIterable(ids.map(TenantId(_)))))
+          val nodeC    = NodeConfigData.fact1.modify(_.rudderSettings.security).setTo(tenants("zoneC"))
+          val nodeOpen = NodeConfigData.fact2.modify(_.rudderSettings.security).setTo(Some(SecurityTag.OpenRo))
+          val rootA    = root.modify(_.rudderSettings.security).setTo(tenants("zoneA"))
+          val userAB   = UpdateCause(
+            ChangeContext.newFor(actor, TenantAccessGrant.ByTenants(Chunk("zoneA", "zoneB").map(t => TenantAccess(TenantId(t)))))
+          )
+          // user in zoneB can update ds in that zone, it can be visible in any other zone too
+          val ds       = NewDataSource("test-tenant-reach", url = s"${REST_SERVER_URL}/single_node1", path = "")
+            .copy(security = tenants("zoneB", "zoneC"))
+
+          for {
+            (_, repo) <- buildNodeRepo(List(rootA, nodeC, nodeOpen).map(n => (n.id, n)).toMap)
+            service    = new HttpQueryDataSourceService(
+                           repo,
+                           interpolation,
+                           noPostHook,
+                           () => alwaysEnforce.succeed,
+                           escapeUrlVariables = true
+                         )
+            res       <- service.queryAll(ds, userAB)
+          } yield assertTrue(res == Set(NodeUpdateResult.Updated(nodeC.id), NodeUpdateResult.Updated(nodeOpen.id)))
+        },
+        test("clears the nodes for any matching datasource within the user tenants") {
+          def tenants(ids: String*) = Some(SecurityTag.ByTenants(Chunk.fromIterable(ids.map(TenantId(_)))))
+          def tagged(node: CoreNodeFact, zone: String, props: Chunk[NodeProperty]) = {
+            node.modify(_.rudderSettings.security).setTo(tenants(zone)).modify(_.properties).setTo(props)
+          }
+          // user in zoneB can clear ds in that zone, and on nodes where the ds is applied even in any other zone too (zoneC)
+          val value                                                                = Chunk(DataSource.nodeProperty("test-tenant-clear", "x".toConfigValue))
+          val rootA                                                                = tagged(root, "zoneA", value)
+          val nodeC                                                                = tagged(NodeConfigData.fact1, "zoneC", value)
+          val nodeB                                                                = tagged(NodeConfigData.fact2, "zoneB", Chunk.empty)
+          val userAB                                                               = UpdateCause(
+            ChangeContext.newFor(actor, TenantAccessGrant.ByTenants(Chunk("zoneA", "zoneB").map(t => TenantAccess(TenantId(t)))))
+          )
+          val ds                                                                   = NewDataSource("test-tenant-clear", url = s"${REST_SERVER_URL}/single_node1", path = "")
+            .copy(security = tenants("zoneB", "zoneC"))
+
+          for {
+            (_, repo) <- buildNodeRepo(List(rootA, nodeC, nodeB).map(n => (n.id, n)).toMap)
+            service    = new HttpQueryDataSourceService(
+                           repo,
+                           interpolation,
+                           noPostHook,
+                           () => alwaysEnforce.succeed,
+                           escapeUrlVariables = true
+                         )
+            res       <- service.clearAll(ds, userAB)
+            rootAfter <- repo.get(rootA.id)(using QueryContext.systemQC)
+          } yield assertTrue(
+            res == Set(NodeUpdateResult.Updated(nodeC.id), NodeUpdateResult.Unchanged(nodeB.id)),
+            rootAfter.map(_.properties) == Some(rootA.properties)
+          )
+        },
+        test("clears the value of a node moved out of its tenants") {
+          val zoneB = Some(SecurityTag.ByTenants(Chunk(TenantId("zoneB"))))
+          val zoneC = Some(SecurityTag.ByTenants(Chunk(TenantId("zoneC"))))
+          val moved = NodeConfigData.fact1
+            .modify(_.rudderSettings.security)
+            .setTo(zoneC)
+            .modify(_.properties)
+            .setTo(Chunk(DataSource.nodeProperty("test-tenant-leave", "x".toConfigValue)))
+          val ds    = NewDataSource("test-tenant-leave", url = s"${REST_SERVER_URL}/single_node1", path = "").copy(security = zoneB)
+
+          for {
+            (_, repo) <- buildNodeRepo(Map(moved.id -> moved))
+            service    = new HttpQueryDataSourceService(
+                           repo,
+                           interpolation,
+                           noPostHook,
+                           () => alwaysEnforce.succeed,
+                           escapeUrlVariables = true
+                         )
+            res       <- service.nodeTenantsChanged(ds, zoneB, moved.id, cause)
+            after     <- repo.get(moved.id)(using QueryContext.systemQC)
+          } yield assertTrue(
+            res == NodeUpdateResult.Updated(moved.id),
+            after.exists(!_.properties.exists(_.name == "test-tenant-leave"))
+          )
+        },
+        test("queries a node moved into its tenants") {
+          val zoneB = Some(SecurityTag.ByTenants(Chunk(TenantId("zoneB"))))
+          val zoneC = Some(SecurityTag.ByTenants(Chunk(TenantId("zoneC"))))
+          val moved = NodeConfigData.fact1.modify(_.rudderSettings.security).setTo(zoneB)
+          val ds    = NewDataSource("test-tenant-enter", url = s"${REST_SERVER_URL}/single_node1", path = "").copy(security = zoneB)
+
+          for {
+            (_, repo) <- buildNodeRepo(NodeConfigData.allNodeFacts + (moved.id -> moved))
+            service    = new HttpQueryDataSourceService(
+                           repo,
+                           interpolation,
+                           noPostHook,
+                           () => alwaysEnforce.succeed,
+                           escapeUrlVariables = true
+                         )
+            entered   <- service.nodeTenantsChanged(ds, zoneC, moved.id, cause)
+            stayed    <- service.nodeTenantsChanged(ds, zoneB, moved.id, cause)
+          } yield assertTrue(entered == NodeUpdateResult.Updated(moved.id), stayed == NodeUpdateResult.Unchanged(moved.id))
+        }
+      )
+    )
+  }
+
   def fullHttpService: Spec[Scope & ZioServerStarted, RudderError] = {
     suite("The full http service")(
       for {
@@ -989,7 +1134,7 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
             // all node updated one time
             nodeIds <- infos.getAll().map(_.keySet.toSet)
             _       <- updates.set(Map())
-            res1    <- http.queryAll(datasource, UpdateCause(modId, actor, None))
+            res1    <- http.queryAll(datasource, cause)
             // let hooks happens - this is magical, it tells zio to let finish things started
             // before that duration before continuing
             res2    <- TestClock.adjust(5.seconds) *> updates.get
@@ -1008,7 +1153,7 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
 
           (for {
             _    <- updates.set(Map())
-            res1 <- http.queryOne(d2, root.id, UpdateCause(modId, actor, None))
+            res1 <- http.queryOne(d2, root.id, cause)
             r    <- infos.getAll().map(m => m(root.id))
           } yield (res1, r)).flatMap((res1, r) => {
             assert(res1)(equalTo(NodeUpdateResult.Updated(root.id))) &&
@@ -1031,7 +1176,7 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
           // root hostname is server.rudder.local, so short hostname is "server"
           (for {
             _    <- updates.set(Map())
-            res1 <- http.queryOne(d2, root.id, UpdateCause(modId, actor, None))
+            res1 <- http.queryOne(d2, root.id, cause)
             r    <- infos.getAll().map(m => m(root.id))
           } yield (res1, r)).flatMap((res1, r) => {
             assert(res1)(equalTo(NodeUpdateResult.Updated(root.id))) &&
@@ -1058,7 +1203,7 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
 
           (for {
             _    <- updates.set(Map())
-            res1 <- http.queryOne(d2, root.id, UpdateCause(modId, actor, None))
+            res1 <- http.queryOne(d2, root.id, cause)
             r    <- infos.getAll().map(m => m(root.id))
           } yield (res1, r)).flatMap((res1, r) => {
             assert(res1)(equalTo(NodeUpdateResult.Updated(root.id))) &&
@@ -1115,7 +1260,7 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
         // set a value for all propName if asked
         modId   = ModificationId("set-test-404")
         nodeIds = nodes.keySet
-        res    <- http.queryAll(datasource, UpdateCause(modId, actor, None))
+        res    <- http.queryAll(datasource, cause)
         // let hooks happens - this is magical, it tells zio to let finish things started
         // before that duration before continuing
         u      <- TestClock.adjust(5.seconds) *> updates.get

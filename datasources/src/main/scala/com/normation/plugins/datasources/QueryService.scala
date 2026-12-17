@@ -37,7 +37,6 @@
 
 package com.normation.plugins.datasources
 
-import cats.data.NonEmptyList
 import com.normation.errors.*
 import com.normation.inventory.domain.NodeId
 import com.normation.rudder.domain.policies.GlobalPolicyMode
@@ -50,7 +49,8 @@ import com.normation.rudder.facts.nodes.NodeFactRepository
 import com.normation.rudder.services.policies.InterpolatedValueCompiler
 import com.normation.rudder.tenants.ChangeContext
 import com.normation.rudder.tenants.QueryContext
-import com.normation.rudder.tenants.TenantAccessGrant
+import com.normation.rudder.tenants.SecurityTag
+import com.normation.rudder.tenants.TenantReach
 import zio.*
 import zio.syntax.*
 
@@ -58,10 +58,10 @@ import zio.syntax.*
  * This file contain the high level logic to update
  * datasources by name:
  * - get the datasource by name,
- * - get the list of nodes to update and there context,
+ * - get the list of nodes to update and their context,
  * - update all nodes
- * - (event log are generated because we are just changing node properties,
- *   so same behaviour)
+ * - (event logs are generated because we are just changing node properties,
+ *   so same behavior)
  * - trigger a regeneration if there was at least one change
  */
 trait QueryDataSourceService {
@@ -70,16 +70,11 @@ trait QueryDataSourceService {
    * Here, we query the provided datasource and update
    * all the node with the correct logic.
    *
-   * An other service is in charge to retrieve the datasource by
+   * Another service is in charge to retrieve the datasource by
    * name, and correctly handle the case where the datasource was
    * deleted.
    */
   def queryAll(datasource: DataSource, cause: UpdateCause): IOResult[Set[NodeUpdateResult]]
-
-  /**
-   * A version that use provided nodeinfo to only query a subpart of nodes
-   */
-  def querySubset(datasource: DataSource, info: PartialNodeUpdate, cause: UpdateCause): IOResult[Set[NodeUpdateResult]]
 
   /**
    * A version that only query one node - do not use if you want to query several nodes
@@ -90,6 +85,24 @@ trait QueryDataSourceService {
    * We can delete a datasource on all nodes
    */
   def deleteAll(datasource: DataSourceId, cause: UpdateCause): IOResult[Set[NodeUpdateResult]]
+
+  /*
+   * Clear the datasource value on the nodes it reaches, or on one of them
+   */
+  def clearAll(datasource: DataSource, cause: UpdateCause): IOResult[Set[NodeUpdateResult]]
+
+  def clearOne(datasource: DataSource, nodeId: NodeId, cause: UpdateCause): IOResult[NodeUpdateResult]
+
+  /*
+   * A node changed tenants: its value is cleared when the datasource does not reach it anymore, and it is
+   * queried when the datasource now reaches it and runs on new nodes
+   */
+  def nodeTenantsChanged(
+      datasource: DataSource,
+      oldTag:     Option[SecurityTag],
+      nodeId:     NodeId,
+      cause:      UpdateCause
+  ): IOResult[NodeUpdateResult]
 }
 
 object QueryService {
@@ -102,9 +115,8 @@ object QueryService {
       nodeInfo:          CoreNodeFact,
       repository:        NodeFactRepository,
       optProperty:       Option[NodeProperty],
-      cause:             UpdateCause,
       enforceSameOrigin: Boolean // for deletion, we want to be able to remove only prop set by datasource provider
-  ): IOResult[NodeUpdateResult] = {
+  )(using cc: ChangeContext): IOResult[NodeUpdateResult] = {
     optProperty match {
       // on none, don't update anything, the life is wonderful (because 'none' means 'don't update')
       case None           => NodeUpdateResult.Unchanged(nodeInfo.id).succeed
@@ -122,9 +134,7 @@ object QueryService {
               newProps <- CompareProperties.updateProperties(nodeInfo.properties.toList, Some(property :: Nil)).toIO
               newNode   = nodeInfo.copy(properties = Chunk.fromIterable(newProps))
               res      <- repository
-                            .save(newNode)(using
-                              ChangeContext.newFor(cause.actor, TenantAccessGrant.All, cause.reason).withModId(cause.modId)
-                            )
+                            .save(newNode)
                             .chainError(
                               s"Cannot save value for node '${nodeInfo.id.value}' for property '${property.name}'"
                             )
@@ -156,6 +166,13 @@ class HttpQueryDataSourceService(
   val getHttp = new GetDataset(interpolCompiler, escapeUrlVariables)
 
   /*
+   * The nodes a datasource applies to, decided by its own tenants: callbacks have system rights and
+   * would update every node, and a user refresh would scope differently per user. Nodes are read with
+   * system rights, then kept when the datasource reaches them.
+   */
+  extension (datasource: DataSource) private def reach: TenantReach = TenantReach.of(datasource.security)
+
+  /*
    * We need a scheduler tailored for I/O, we are mostly doing http requests and
    * database things here
    */
@@ -165,40 +182,10 @@ class HttpQueryDataSourceService(
       "fetch data for all node",
       datasource,
       cause,
-      (d: DataSourceType.HTTP) =>
-        queryAllByNode(
-          datasource.id,
-          d,
-          globalPolicyMode,
-          cause,
-          QueryContext(cause.actor, TenantAccessGrant.fromSecurityScope(datasource.security))
-        ),
-      (d: DataSourceType.HTTP) =>
-        queryAllByNode(
-          datasource.id,
-          d,
-          globalPolicyMode,
-          cause,
-          QueryContext(cause.actor, TenantAccessGrant.fromSecurityScope(datasource.security))
-        ),
+      (d: DataSourceType.HTTP) => queryAllByNode(datasource, d, globalPolicyMode, cause),
+      (d: DataSourceType.HTTP) => queryAllByNode(datasource, d, globalPolicyMode, cause),
       s"All nodes data updated from data source '${datasource.name.value}' (${datasource.id.value})",
       s"Error when fetching data from data source '${datasource.name.value}' (${datasource.id.value}) for all nodes"
-    )
-  }
-
-  override def querySubset(
-      datasource: DataSource,
-      info:       PartialNodeUpdate,
-      cause:      UpdateCause
-  ): IOResult[Set[NodeUpdateResult]] = {
-    query[Set[NodeUpdateResult]](
-      s"fetch data for a set of ${info.nodes.size}",
-      datasource,
-      cause,
-      (d: DataSourceType.HTTP) => querySubsetByNode(datasource.id, d, globalPolicyMode, info, cause, onUpdatedHook),
-      (d: DataSourceType.HTTP) => querySubsetByNode(datasource.id, d, globalPolicyMode, info, cause, onUpdatedHook),
-      s"Requested nodes data updated from data source '${datasource.name.value}' (${datasource.id.value})",
-      s"Error when fetching data from data source '${datasource.name.value}' (${datasource.id.value}) for requested nodes"
     )
   }
 
@@ -207,24 +194,8 @@ class HttpQueryDataSourceService(
       s"fetch data for node '${nodeId.value}'",
       datasource,
       cause,
-      (d: DataSourceType.HTTP) =>
-        queryNodeByNode(
-          datasource.id,
-          d,
-          globalPolicyMode,
-          nodeId,
-          cause,
-          QueryContext(cause.actor, TenantAccessGrant.fromSecurityScope(datasource.security))
-        ),
-      (d: DataSourceType.HTTP) =>
-        queryNodeByNode(
-          datasource.id,
-          d,
-          globalPolicyMode,
-          nodeId,
-          cause,
-          QueryContext(cause.actor, TenantAccessGrant.fromSecurityScope(datasource.security))
-        ),
+      (d: DataSourceType.HTTP) => queryNodeByNode(datasource, d, globalPolicyMode, nodeId, cause),
+      (d: DataSourceType.HTTP) => queryNodeByNode(datasource, d, globalPolicyMode, nodeId, cause),
       s"Data for node '${nodeId.value}' updated from data source '${datasource.name.value}' (${datasource.id.value})",
       s"Error when fetching data from data source '${datasource.name.value}' (${datasource.id.value}) for node '${nodeId.value}'"
     )
@@ -282,7 +253,7 @@ class HttpQueryDataSourceService(
                         datasource.requestTimeOut,
                         datasource.requestTimeOut
                       )
-      nodeResult   <- QueryService.updateNode(nodeInfo, factRepository, optProperty, cause, enforceSameOrigin = false)
+      nodeResult   <- QueryService.updateNode(nodeInfo, factRepository, optProperty, enforceSameOrigin = false)(using cause.cc)
     } yield {
       nodeResult
     }).chainError(
@@ -318,24 +289,6 @@ class HttpQueryDataSourceService(
         .withParallelism(datasource.maxParallelRequest)
     }
 
-    // transform a List[Either[RudderError, A]] into a ZIO[R, Accumulated, Set[A]]
-    def accumulateErrors(
-        inputs: List[Either[RudderError, NodeUpdateResult]]
-    ): ZIO[Any, Accumulated[RudderError], Set[NodeUpdateResult]] = {
-      val (errors, success) = inputs.foldLeft((List.empty[RudderError], Set.empty[NodeUpdateResult])) {
-        case ((errors, success), current) =>
-          current match {
-            case Right(s) => (errors, success + s)
-            case Left(e)  => (e :: errors, success)
-          }
-      }
-
-      errors match {
-        case Nil       => success.succeed
-        case h :: tail => Accumulated(NonEmptyList(h, tail)).fail
-      }
-    }
-
     // give a timeout for the whole tasks sufficiently large, but that won't overlap too much on following runs
     val timeout = datasource.requestTimeOut
 
@@ -343,91 +296,137 @@ class HttpQueryDataSourceService(
     val nodes = info.nodes.filter { case (_, v) => v.rudderSettings.state.isEnabled }
 
     for {
-      mode         <- globalPolicyMode()
-      _            <- DataSourceLoggerPure.trace(s"Start querying data for ${nodes.size} nodes")
-      updated      <- tasks(nodes, info.policyServers, mode)
-                        .timeout(timeout)
-                        .notOptional(
-                          s"Timeout error after ${zio.Duration.fromJava(timeout).render}"
-                        )
-                        .timed
-      _            <- DataSourceLoggerPure.trace(s"Done querying data for ${nodes.size} nodes in ${updated._1.toString}")
+      mode              <- globalPolicyMode()
+      _                 <- DataSourceLoggerPure.trace(s"Start querying data for ${nodes.size} nodes")
+      (duration, tasks) <- tasks(nodes, info.policyServers, mode)
+                             .timeout(timeout)
+                             .notOptional(
+                               s"Timeout error after ${zio.Duration.fromJava(timeout).render}"
+                             )
+                             .timed
+      _                 <- DataSourceLoggerPure.trace(s"Done querying data for ${nodes.size} nodes in ${duration.render}")
       // execute hooks
-      _            <- onUpdatedHook(updated._2.collect { case Right(NodeUpdateResult.Updated(id)) => id }.toSet, cause)
-      gatherErrors <- accumulateErrors(updated._2)
+      _                 <- onUpdatedHook(tasks.collect { case Right(NodeUpdateResult.Updated(id)) => id }.toSet, cause)
+      gatherErrors      <- tasks.accumulatePure(identity).map(_.toSet).toIO
     } yield {
       gatherErrors
     }
   }
 
   def queryAllByNode(
-      datasourceId:     DataSourceId,
-      datasource:       DataSourceType.HTTP,
+      datasource:       DataSource,
+      http:             DataSourceType.HTTP,
       globalPolicyMode: () => IOResult[GlobalPolicyMode],
-      cause:            UpdateCause,
-      // node scope of the datasource: only nodes visible in this context are fetched (hence updated), so a
-      // tenant-scoped datasource populates properties only on its tenant's nodes (`All` = fleet-wide).
-      nodeScope:        QueryContext
+      cause:            UpdateCause
   ): IOResult[Set[NodeUpdateResult]] = {
-    given qc: QueryContext = nodeScope
 
     for {
-      nodes        <- factRepository.getAll()
-      policyServers = nodes.filter(_._2.rudderSettings.isPolicyServer)
-      updated      <- querySubsetByNode(
-                        datasourceId,
-                        datasource,
-                        globalPolicyMode,
-                        PartialNodeUpdate(nodes.toMap, policyServers.toMap),
-                        cause,
-                        onUpdatedHook
-                      )
+      all     <- factRepository.getAll()(using QueryContext.systemQC)
+      // policy servers are required to build each node request, even when outside of the datasource tenants (root
+      // is admin-only); they are only read
+      nodes    = all.filter { case (_, n) => datasource.reach.reaches(n) }
+      servers  = all.filter { case (_, n) => n.rudderSettings.isPolicyServer }
+      updated <- querySubsetByNode(
+                   datasource.id,
+                   http,
+                   globalPolicyMode,
+                   PartialNodeUpdate(nodes.toMap, servers.toMap),
+                   cause,
+                   onUpdatedHook
+                 )
     } yield {
       updated
     }
   }
 
   override def deleteAll(datasource: DataSourceId, cause: UpdateCause): IOResult[Set[NodeUpdateResult]] = {
+    factRepository
+      .getAll()(using QueryContext.systemQC)
+      .flatMap(nodes => ZIO.foreach(nodes.values)(clear(datasource, _, cause)).map(_.toSet))
+  }
+
+  override def clearAll(datasource: DataSource, cause: UpdateCause): IOResult[Set[NodeUpdateResult]] = {
+    factRepository
+      .getAll()(using QueryContext.systemQC)
+      .flatMap(nodes =>
+        ZIO.foreach(nodes.values.filter(n => datasource.reach.reaches(n)))(clearIfSet(datasource.id, _, cause)).map(_.toSet)
+      )
+  }
+
+  override def clearOne(datasource: DataSource, nodeId: NodeId, cause: UpdateCause): IOResult[NodeUpdateResult] = {
+    factRepository.get(nodeId)(using QueryContext.systemQC).flatMap {
+      case Some(node) if datasource.reach.reaches(node) => clearIfSet(datasource.id, node, cause)
+      case _                                            => NodeUpdateResult.Unchanged(nodeId).succeed
+    }
+  }
+
+  override def nodeTenantsChanged(
+      datasource: DataSource,
+      oldTag:     Option[SecurityTag],
+      nodeId:     NodeId,
+      cause:      UpdateCause
+  ): IOResult[NodeUpdateResult] = {
+    factRepository.get(nodeId)(using QueryContext.systemQC).flatMap {
+      case Some(node) =>
+        (datasource.reach.reaches(oldTag), datasource.reach.reaches(node)) match {
+          case (true, false)                                                        => clearIfSet(datasource.id, node, cause)
+          case (false, true) if datasource.enabled && datasource.runParam.onNewNode => queryOne(datasource, nodeId, cause)
+          case _                                                                    => NodeUpdateResult.Unchanged(nodeId).succeed
+        }
+      case None       => NodeUpdateResult.Unchanged(nodeId).succeed
+    }
+  }
+
+  // unlike deleteAll, a clear does not add an empty value to a node that has none
+  private def clearIfSet(datasource: DataSourceId, node: CoreNodeFact, cause: UpdateCause): IOResult[NodeUpdateResult] = {
+    if (node.properties.exists(_.name == datasource.value)) clear(datasource, node, cause)
+    else NodeUpdateResult.Unchanged(node.id).succeed
+  }
+
+  // only a value set by datasources is cleared, a user property with the same name is left alone
+  private def clear(datasource: DataSourceId, node: CoreNodeFact, cause: UpdateCause): IOResult[NodeUpdateResult] = {
     import com.normation.rudder.domain.properties.GenericProperty.*
-    val deleteProp = DataSource.nodeProperty(datasource.value, "".toConfigValue)
-    for {
-      nodes <- factRepository.getAll()(using QueryContext.systemQC)
-      res   <- ZIO.foreach(nodes.values)(node =>
-                 QueryService.updateNode(node, factRepository, Some(deleteProp), cause, enforceSameOrigin = true)
-               )
-    } yield res.toSet
+    val clearProp = DataSource.nodeProperty(datasource.value, "".toConfigValue)
+    QueryService.updateNode(node, factRepository, Some(clearProp), enforceSameOrigin = true)(using cause.cc)
   }
 
   def queryNodeByNode(
-      datasourceId:     DataSourceId,
-      datasource:       DataSourceType.HTTP,
+      datasource:       DataSource,
+      http:             DataSourceType.HTTP,
       globalPolicyMode: () => IOResult[GlobalPolicyMode],
       nodeId:           NodeId,
-      cause:            UpdateCause,
-      // node scope of the datasource (see queryAllByNode): a node outside it is not found here, so a
-      // tenant-scoped datasource can not populate a property on another tenant's node.
-      nodeScope:        QueryContext
+      cause:            UpdateCause
   ): IOResult[NodeUpdateResult] = {
-    given qc: QueryContext = nodeScope
 
-    for {
-      mode         <- globalPolicyMode()
-      allNodes     <- factRepository.getAll()
-      node         <- allNodes.get(nodeId).notOptional(s"The node with id '${nodeId.value}' was not found")
-      policyServers = allNodes.filter(_._1 == node.rudderSettings.policyServerId)
-      updated      <-
-        buildOneNodeTask(datasourceId, datasource, node, policyServers.toMap, mode, cause)
-          .timeout(datasource.requestTimeOut)
-          .notOptional(
-            s"Timeout error after ${datasource.requestTimeOut.asScala.toString()} for update of datasource '${datasourceId.value}'"
-          )
-      // post update hooks
-      _            <- updated match {
-                        case NodeUpdateResult.Updated(id) => onUpdatedHook(Set(id), cause)
-                        case _                            => onUpdatedHook(Set(), cause)
-                      }
-    } yield {
-      updated
+    def update(node: CoreNodeFact): IOResult[NodeUpdateResult] = {
+      for {
+        mode         <- globalPolicyMode()
+        // the policy server is required, read with system rights (see queryAllByNode)
+        policyServer <- factRepository.get(node.rudderSettings.policyServerId)(using QueryContext.systemQC)
+        updated      <-
+          buildOneNodeTask(datasource.id, http, node, policyServer.map(p => (p.id, p)).toMap, mode, cause)
+            .timeout(http.requestTimeOut)
+            .notOptional(
+              s"Timeout error after ${http.requestTimeOut.asScala.toString()} for update of datasource '${datasource.id.value}'"
+            )
+        // post update hooks
+        _            <- updated match {
+                          case NodeUpdateResult.Updated(id) => onUpdatedHook(Set(id), cause)
+                          case _                            => onUpdatedHook(Set(), cause)
+                        }
+      } yield {
+        updated
+      }
+    }
+
+    factRepository.get(nodeId)(using QueryContext.systemQC).flatMap {
+      case Some(node) if datasource.reach.reaches(node) => update(node)
+      // a node outside of the datasource tenants is not an error, the datasource just does not apply to it
+      case Some(_)                                      =>
+        DataSourceLoggerPure.debug(
+          s"Node '${nodeId.value}' is outside of data source '${datasource.id.value}' tenants, skipping it"
+        ) *> NodeUpdateResult.Unchanged(nodeId).succeed
+      case None                                         => Inconsistency(s"The node with id '${nodeId.value}' was not found").fail
     }
   }
 

@@ -101,15 +101,17 @@ object DatasourcesConf extends RudderPluginModule {
 
   lazy val regenerationHook = new OnUpdatedNodeRegenerate(RudderConfig.asyncDeploymentAgent)
 
+  lazy val queryService = new HttpQueryDataSourceService(
+    Cfg.nodeFactRepository,
+    Cfg.interpolationCompiler,
+    regenerationHook.hook,
+    () => Cfg.configService.rudder_global_policy_mode(),
+    escapeUrlVariables
+  )
+
   lazy val dataSourceRepository = new DataSourceRepoImpl(
     new DataSourceJdbcRepository(Cfg.doobie),
-    new HttpQueryDataSourceService(
-      Cfg.nodeFactRepository,
-      Cfg.interpolationCompiler,
-      regenerationHook.hook,
-      () => Cfg.configService.rudder_global_policy_mode(),
-      escapeUrlVariables
-    ),
+    queryService,
     Cfg.stringUuidGenerator,
     pluginStatusService
   )
@@ -124,22 +126,39 @@ object DatasourcesConf extends RudderPluginModule {
     })
     .runNow
 
-  Cfg.nodeFactRepository.registerChangeCallbackAction(
-    CoreNodeFactChangeEventCallback(
-      "update-datasource-new-node",
-      ev => {
-        ev.event match {
-          case NodeFactChangeEvent.Accepted(node, _) => dataSourceRepository.onNewNode(node.id)
-          case _                                     => ZIO.unit
+  Cfg.nodeFactRepository
+    .registerChangeCallbackAction(
+      CoreNodeFactChangeEventCallback(
+        "update-datasource-new-node",
+        ev => {
+          ev.event match {
+            case NodeFactChangeEvent.Accepted(node, _) => dataSourceRepository.onNewNode(node.id)
+            case _                                     => ZIO.unit
+          }
         }
-      }
+      )
     )
-  )
+    .runNow
+
+  Cfg.nodeFactRepository
+    .registerChangeCallbackAction(
+      CoreNodeFactChangeEventCallback(
+        "update-datasource-node-tenants",
+        ev => {
+          ev.event match {
+            case NodeFactChangeEvent.Updated(old, next, _) if old.rudderSettings.security != next.rudderSettings.security =>
+              dataSourceRepository.onNodeTenantsChanged(next.id, old.rudderSettings.security)
+            case _                                                                                                        => ZIO.unit
+          }
+        }
+      )
+    )
+    .runNow
 
   given apiStatus: PluginStatus = pluginDef.status
 
   val dataSourceApi9 = new DataSourceApiImpl(
-    dataSourceRepository,
+    new TenantDataSourceRepository(Cfg.tenantCheckLogic, dataSourceRepository, queryService),
     Cfg.nodeFactRepository,
     Cfg.stringUuidGenerator
   )

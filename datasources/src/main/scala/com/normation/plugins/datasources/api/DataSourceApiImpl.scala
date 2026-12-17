@@ -42,19 +42,13 @@ import com.normation.eventlog.ModificationId
 import com.normation.inventory.domain.NodeId
 import com.normation.plugins.PluginLiftApiModuleProvider
 import com.normation.plugins.PluginStatus
-import com.normation.plugins.datasources.DataSource
 import com.normation.plugins.datasources.DataSourceId
 import com.normation.plugins.datasources.DataSourceJsonCodec.*
-import com.normation.plugins.datasources.DataSourceRepository
-import com.normation.plugins.datasources.DataSourceUpdateCallbacks
 import com.normation.plugins.datasources.FullDataSource
-import com.normation.plugins.datasources.NodeUpdateResult
 import com.normation.plugins.datasources.RestResponseMessage
-import com.normation.plugins.datasources.UpdateCause
+import com.normation.plugins.datasources.TenantDataSourceRepository
 import com.normation.plugins.datasources.api.DataSourceApi as API
 import com.normation.rudder.api.ApiVersion
-import com.normation.rudder.domain.properties.CompareProperties
-import com.normation.rudder.domain.properties.GenericProperty.*
 import com.normation.rudder.facts.nodes.CoreNodeFact
 import com.normation.rudder.facts.nodes.NodeFactRepository
 import com.normation.rudder.rest.*
@@ -67,11 +61,9 @@ import com.normation.utils.StringUuidGenerator
 import io.scalaland.chimney.syntax.*
 import net.liftweb.http.LiftResponse
 import net.liftweb.http.Req
-import zio.Chunk
-import zio.syntax.*
 
 class DataSourceApiImpl(
-    dataSourceRepo: DataSourceRepository & DataSourceUpdateCallbacks,
+    dataSourceRepo: TenantDataSourceRepository,
     nodeFactRepo:   NodeFactRepository,
     uuidGen:        StringUuidGenerator
 )(using status: PluginStatus)
@@ -111,10 +103,10 @@ class DataSourceApiImpl(
         authzToken: AuthzToken
     ): LiftResponse = {
       // reloadData OneNode All datasources
-      dataSourceRepo
-        .onUserAskUpdateNode(authzToken.qc.actor, NodeId(nodeId))
-        .forkDaemon
-        .as(s"Data for node '${nodeId}', for all configured data sources, is going to be updated")
+      (for {
+        node <- visibleNode(nodeId)(using authzToken.qc)
+        _    <- dataSourceRepo.refreshNode(node.id)(using authzToken.qc.newCC())
+      } yield s"Data for node '${nodeId}', for all configured data sources, is going to be updated")
         .toLiftResponseOne(params, schema, None)
     }
   }
@@ -131,8 +123,7 @@ class DataSourceApiImpl(
     ): LiftResponse = {
       // reloadData AllNodes One datasources
       dataSourceRepo
-        .onUserAskUpdateAllNodesFor(authzToken.qc.actor, DataSourceId(datasourceId))
-        .forkDaemon
+        .refreshAllNodes(DataSourceId(datasourceId))(using authzToken.qc.newCC())
         .as(s"Data for all nodes, for data source '${datasourceId}', are going to be updated")
         .toLiftResponseOne(params, schema, None)
     }
@@ -150,10 +141,10 @@ class DataSourceApiImpl(
     ): LiftResponse = {
       val (datasourceId, nodeId) = ids
       // reloadData OneNode One datasource
-      dataSourceRepo
-        .onUserAskUpdateNodeFor(authzToken.qc.actor, NodeId(nodeId), DataSourceId(datasourceId))
-        .forkDaemon
-        .as(s"Data for node '${nodeId}', for data source '${datasourceId}', is going to be updated")
+      (for {
+        node <- visibleNode(nodeId)(using authzToken.qc)
+        _    <- dataSourceRepo.refreshNode(node.id, DataSourceId(datasourceId))(using authzToken.qc.newCC())
+      } yield s"Data for node '${nodeId}', for data source '${datasourceId}', is going to be updated")
         .toLiftResponseOne(params, schema, None)
     }
   }
@@ -169,14 +160,14 @@ class DataSourceApiImpl(
         authzToken:   AuthzToken
     ): LiftResponse = {
 
-      val modId                 = ModificationId(uuidGen.newUuid)
-      def cause(nodeId: NodeId) =
-        UpdateCause(modId, authzToken.qc.actor, Some(s"API request to clear '${datasourceId}' on node '${nodeId.value}'"), false)
-
       (for {
-        nodes <- nodeFactRepo.getAll()(using authzToken.qc)
-        _     <- nodes.values.accumulate(node => erase(cause(node.id), node, DataSourceId(datasourceId), authzToken.qc.accessGrant))
-        res    = s"Data for all nodes, for data source '${datasourceId}', cleared"
+        _  <- dataSourceRepo.clearAll(DataSourceId(datasourceId))(using
+                authzToken.qc.newCC(
+                  Some(s"API request to clear '${datasourceId}' on all nodes"),
+                  Some(ModificationId(uuidGen.newUuid))
+                )
+              )
+        res = s"Data for all nodes, for data source '${datasourceId}', cleared"
       } yield res)
         .chainError(s"Could not clear data source property '${datasourceId}'")
         .toLiftResponseOne(params, schema, None)
@@ -194,17 +185,16 @@ class DataSourceApiImpl(
         authzToken: AuthzToken
     ): LiftResponse = {
       val (datasourceId, nodeId) = ids
-      val cause                  = UpdateCause(
-        ModificationId(uuidGen.newUuid),
-        authzToken.qc.actor,
-        Some(s"API request to clear '${datasourceId}' on node '${nodeId}'"),
-        triggeredByGeneration = false
-      )
 
       (for {
-        node    <- nodeFactRepo.get(NodeId(nodeId))(using authzToken.qc).notOptional(s"Node with ID '${nodeId}' was not found")
-        updated <- erase(cause, node, DataSourceId(datasourceId), authzToken.qc.accessGrant)
-        res      = s"Data for node '${nodeId}', for data source '${datasourceId}', cleared"
+        node <- visibleNode(nodeId)(using authzToken.qc)
+        _    <- dataSourceRepo.clearOne(DataSourceId(datasourceId), node.id)(using
+                  authzToken.qc.newCC(
+                    Some(s"API request to clear '${datasourceId}' on node '${nodeId}'"),
+                    Some(ModificationId(uuidGen.newUuid))
+                  )
+                )
+        res   = s"Data for node '${nodeId}', for data source '${datasourceId}', cleared"
       } yield res)
         .chainError(s"Could not clear data source property '${datasourceId}'")
         .toLiftResponseOne(params, schema, None)
@@ -216,8 +206,7 @@ class DataSourceApiImpl(
     def process0(version: ApiVersion, path: ApiPath, req: Req, params: DefaultParams, authzToken: AuthzToken): LiftResponse                                    = {
       // reloadData All Nodes All Datasources
       dataSourceRepo
-        .onUserAskUpdateAllNodes(authzToken.qc.actor)
-        .forkDaemon
+        .refreshAll()(using authzToken.qc.newCC())
         .as("Data for all nodes, for all configured data sources are going to be updated")
         .toLiftResponseOne(params, schema, None)
     }
@@ -227,10 +216,9 @@ class DataSourceApiImpl(
     val schema:                                                                                                DataSourceApi.GetAllDataSources.type = API.GetAllDataSources
     def process0(version: ApiVersion, path: ApiPath, req: Req, params: DefaultParams, authzToken: AuthzToken): LiftResponse                         = {
       (for {
-        sources <- dataSourceRepo.getAll
+        sources <- dataSourceRepo.getAll(using authzToken.qc)
       } yield {
-        // only return datasources the caller's tenant scope can see (tenant isolation)
-        sources.values.filter(ds => authzToken.qc.accessGrant.canSee(ds.security)).map(_.transformInto[FullDataSource]).toList
+        sources.map(_.transformInto[FullDataSource])
       })
         .chainError("Could not get data sources")
         .toLiftResponseList(params, schema)
@@ -248,10 +236,8 @@ class DataSourceApiImpl(
         authzToken: AuthzToken
     ): LiftResponse = {
       (for {
-        // a datasource the caller can not see reads as "does not exist" (no existence oracle)
         source <- dataSourceRepo
-                    .get(DataSourceId(sourceId))
-                    .map(_.filter(ds => authzToken.qc.accessGrant.canSee(ds.security)))
+                    .get(DataSourceId(sourceId))(using authzToken.qc)
                     .notOptional(s"Data source ${sourceId} does not exist.")
       } yield {
         List(source.transformInto[FullDataSource])
@@ -271,18 +257,8 @@ class DataSourceApiImpl(
         authzToken: AuthzToken
     ): LiftResponse = {
       (for {
-        // refuse to delete a datasource the caller can not see (no cross-tenant delete, no existence oracle)
-        _      <- dataSourceRepo
-                    .get(DataSourceId(sourceId))
-                    .map(_.filter(ds => authzToken.qc.accessGrant.canSee(ds.security)))
-                    .notOptional(s"Data source ${sourceId} does not exist.")
-        source <- dataSourceRepo.delete(
-                    DataSourceId(sourceId),
-                    UpdateCause(
-                      ModificationId(uuidGen.newUuid),
-                      authzToken.qc.actor,
-                      Some(s"Deletion of datasource '${sourceId}' requested by API")
-                    )
+        source <- dataSourceRepo.delete(DataSourceId(sourceId))(using
+                    authzToken.qc.newCC(Some(s"Deletion of datasource '${sourceId}' requested by API"))
                   )
       } yield {
         RestResponseMessage(DataSourceId(sourceId), s"Data source ${sourceId} deleted")
@@ -296,11 +272,9 @@ class DataSourceApiImpl(
     def process0(version: ApiVersion, path: ApiPath, req: Req, params: DefaultParams, authzToken: AuthzToken): LiftResponse                        = {
       (for {
         source <- extractNewDataSource(req).toIO
-        // tag the new datasource with the caller's writable tenants (admin ⇒ None ⇒ unscoped/fleet-wide)
-        tagged  = source.copy(security = authzToken.qc.accessGrant.restrictToWrite.toSecurityTag)
-        _      <- dataSourceRepo.save(tagged)
+        saved  <- dataSourceRepo.save(source)(using authzToken.qc.newCC())
       } yield {
-        tagged.transformInto[FullDataSource]
+        saved.transformInto[FullDataSource]
       }).chainError(s"Could not create data source")
         .toLiftResponseOne(params, schema, None)
     }
@@ -317,51 +291,21 @@ class DataSourceApiImpl(
         authzToken: AuthzToken
     ): LiftResponse = {
       (for {
-        optBase  <- dataSourceRepo
-                      .get(DataSourceId(sourceId))
-        // a datasource the caller can not see reads as "does not exist" (no cross-tenant update / oracle)
-        base     <- optBase
-                      .filter(ds => authzToken.qc.accessGrant.canSee(ds.security))
-                      .notOptional(
-                        s"Cannot update data source '${sourceId}', because it does not exist"
-                      )
-        updated  <- extractDataSource(req, base).toIO
-        // the API never changes the tenant tag: preserve the existing one (set once, at create)
-        preserved = updated.copy(security = base.security)
-        _        <- dataSourceRepo.save(preserved)
+        base    <- dataSourceRepo
+                     .get(DataSourceId(sourceId))(using authzToken.qc)
+                     .notOptional(s"Cannot update data source '${sourceId}', because it does not exist")
+        updated <- extractDataSource(req, base).toIO
+        saved   <- dataSourceRepo.save(updated)(using authzToken.qc.newCC())
       } yield {
-        preserved.transformInto[FullDataSource]
+        saved.transformInto[FullDataSource]
       }).chainError(s"Could not update data source '${sourceId}'")
         .toLiftResponseOne(params, schema, None)
     }
   }
 
   /// utilities ///
-  private def erase(
-      cause:        UpdateCause,
-      node:         CoreNodeFact,
-      datasourceId: DataSourceId,
-      nodePerms:    TenantAccessGrant
-  ): IOResult[NodeUpdateResult] = {
-    val newProp = DataSource.nodeProperty(datasourceId.value, "".toConfigValue)
-    node.properties.find(_.name == newProp.name) match {
-      case None    => NodeUpdateResult.Unchanged(node.id).succeed
-      case Some(p) =>
-        if (p.provider == newProp.provider) {
-          for {
-            newProps <- CompareProperties.updateProperties(node.properties.toList, Some(newProp :: Nil)).toIO
-            newNode   = node.copy(properties = Chunk.fromIterable(newProps))
-            _        <- nodeFactRepo
-                          .save(newNode)(using ChangeContext.newFor(cause.actor, nodePerms, cause.reason).withModId(cause.modId))
-                          .chainError(s"Cannot clear value for node '${node.id.value}' for property '${newProp.name}'")
-          } yield {
-            NodeUpdateResult.Updated(newNode.id)
-          }
-        } else {
-          Unexpected(
-            s"Can not update property '${newProp.name}' on node '${node.id.value}': this property is not managed by data sources."
-          ).fail
-        }
-    }
+  // a node the caller can not see reads as "not found", so that a node id is not an existence oracle
+  private def visibleNode(nodeId: String)(using qc: QueryContext): IOResult[CoreNodeFact] = {
+    nodeFactRepo.get(NodeId(nodeId)).notOptional(s"Node with ID '${nodeId}' was not found")
   }
 }

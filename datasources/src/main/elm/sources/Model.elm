@@ -1,5 +1,7 @@
 module Model exposing (..)
 
+import SecurityTag exposing (SecurityTag)
+
 
 type alias Flags =
     { contextPath : String
@@ -96,6 +98,7 @@ type alias DataSource =
     , updateTimeout : Int
     , runParameters : RunParameters
     , type_ : Type
+    , security : Maybe SecurityTag
     }
 
 
