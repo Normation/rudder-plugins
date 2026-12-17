@@ -98,8 +98,8 @@ trait LicensedPluginCheck extends PluginStatus {
     )
     // log
     lic.fold(
-      error => ApplicationLoggerPure.error(s"Plugin '${pluginId}' license error: ${error.msg}"),
-      ok => ApplicationLoggerPure.info(s"Plugin '${pluginId}' has a license and the license signature is valid.")
+      error => ApplicationLoggerPure.Plugin.logEffect.error(s"Plugin '${pluginId}' license error: ${error.msg}"),
+      ok => ApplicationLoggerPure.Plugin.logEffect.info(s"Plugin '${pluginId}' has a license and the license signature is valid.")
     )
     lic
   }
