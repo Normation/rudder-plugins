@@ -132,7 +132,7 @@ class UserApiImpl(
       val now     = Instant.now(clock)
       val secret  = ApiTokenSecret.generate(tokenGenerator)
       val hash    = ApiTokenHash.fromSecret(secret)
-      val account = ApiAccount(
+      val account = ApiAccountWithToken(
         ApiAccountId(authzToken.qc.actor.name),
         ApiAccountKind.User,
         ApiAccountName(authzToken.qc.actor.name),
@@ -147,6 +147,7 @@ class UserApiImpl(
 
       writeApi
         .save(account, ModificationId(uuidGen.newUuid), authzToken.qc.actor)
+        .map(_.transformInto[ApiAccount])
         .map(RestAccountsResponse.fromUnredacted(_, secret.exposeSecret()))
         .chainError(s"Error when trying to save user '${authzToken.qc.actor.name}' API token")
         .toLiftResponseOne(params, schema, None)
