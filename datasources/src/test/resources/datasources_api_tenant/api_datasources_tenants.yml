@@ -80,41 +80,6 @@ response:
             "security" : "open-ro"
           },
           {
-            "id" : "ds-open-rw",
-            "name" : "",
-            "description" : "",
-            "type" : {
-              "name" : "HTTP",
-              "parameters" : {
-                "url" : "",
-                "headers" : [],
-                "params" : [],
-                "path" : "",
-                "checkSsl" : false,
-                "maxParallelReq" : 10,
-                "requestTimeout" : 300,
-                "requestMethod" : "GET",
-                "requestMode" : {
-                  "name" : "byNode"
-                },
-                "onMissing" : {
-                  "name" : "delete"
-                }
-              }
-            },
-            "runParameters" : {
-              "onGeneration" : false,
-              "onNewNode" : false,
-              "schedule" : {
-                "type" : "notscheduled",
-                "duration" : 300
-              }
-            },
-            "updateTimeout" : 300,
-            "enabled" : false,
-            "security" : "open-rw"
-          },
-          {
             "id" : "ds-zone-a",
             "name" : "",
             "description" : "",
@@ -244,41 +209,6 @@ response:
             "security" : "open-ro"
           },
           {
-            "id" : "ds-open-rw",
-            "name" : "",
-            "description" : "",
-            "type" : {
-              "name" : "HTTP",
-              "parameters" : {
-                "url" : "",
-                "headers" : [],
-                "params" : [],
-                "path" : "",
-                "checkSsl" : false,
-                "maxParallelReq" : 10,
-                "requestTimeout" : 300,
-                "requestMethod" : "GET",
-                "requestMode" : {
-                  "name" : "byNode"
-                },
-                "onMissing" : {
-                  "name" : "delete"
-                }
-              }
-            },
-            "runParameters" : {
-              "onGeneration" : false,
-              "onNewNode" : false,
-              "schedule" : {
-                "type" : "notscheduled",
-                "duration" : 300
-              }
-            },
-            "updateTimeout" : 300,
-            "enabled" : false,
-            "security" : "open-rw"
-          },
-          {
             "id" : "ds-zone-a",
             "name" : "",
             "description" : "",
@@ -367,41 +297,6 @@ response:
             "updateTimeout" : 300,
             "enabled" : false,
             "security" : "open-ro"
-          },
-          {
-            "id" : "ds-open-rw",
-            "name" : "",
-            "description" : "",
-            "type" : {
-              "name" : "HTTP",
-              "parameters" : {
-                "url" : "",
-                "headers" : [],
-                "params" : [],
-                "path" : "",
-                "checkSsl" : false,
-                "maxParallelReq" : 10,
-                "requestTimeout" : 300,
-                "requestMethod" : "GET",
-                "requestMode" : {
-                  "name" : "byNode"
-                },
-                "onMissing" : {
-                  "name" : "delete"
-                }
-              }
-            },
-            "runParameters" : {
-              "onGeneration" : false,
-              "onNewNode" : false,
-              "schedule" : {
-                "type" : "notscheduled",
-                "duration" : 300
-              }
-            },
-            "updateTimeout" : 300,
-            "enabled" : false,
-            "security" : "open-rw"
           },
           {
             "id" : "ds-zone-a",
@@ -533,41 +428,6 @@ response:
             "security" : "open-ro"
           },
           {
-            "id" : "ds-open-rw",
-            "name" : "",
-            "description" : "",
-            "type" : {
-              "name" : "HTTP",
-              "parameters" : {
-                "url" : "",
-                "headers" : [],
-                "params" : [],
-                "path" : "",
-                "checkSsl" : false,
-                "maxParallelReq" : 10,
-                "requestTimeout" : 300,
-                "requestMethod" : "GET",
-                "requestMode" : {
-                  "name" : "byNode"
-                },
-                "onMissing" : {
-                  "name" : "delete"
-                }
-              }
-            },
-            "runParameters" : {
-              "onGeneration" : false,
-              "onNewNode" : false,
-              "schedule" : {
-                "type" : "notscheduled",
-                "duration" : 300
-              }
-            },
-            "updateTimeout" : 300,
-            "enabled" : false,
-            "security" : "open-rw"
-          },
-          {
             "id" : "ds-zone-b",
             "name" : "",
             "description" : "",
@@ -656,41 +516,6 @@ response:
             "updateTimeout" : 300,
             "enabled" : false,
             "security" : "open-ro"
-          },
-          {
-            "id" : "ds-open-rw",
-            "name" : "",
-            "description" : "",
-            "type" : {
-              "name" : "HTTP",
-              "parameters" : {
-                "url" : "",
-                "headers" : [],
-                "params" : [],
-                "path" : "",
-                "checkSsl" : false,
-                "maxParallelReq" : 10,
-                "requestTimeout" : 300,
-                "requestMethod" : "GET",
-                "requestMode" : {
-                  "name" : "byNode"
-                },
-                "onMissing" : {
-                  "name" : "delete"
-                }
-              }
-            },
-            "runParameters" : {
-              "onGeneration" : false,
-              "onNewNode" : false,
-              "schedule" : {
-                "type" : "notscheduled",
-                "duration" : 300
-              }
-            },
-            "updateTimeout" : 300,
-            "enabled" : false,
-            "security" : "open-rw"
           }
         ]
       }
@@ -1259,68 +1084,6 @@ response:
       }
     }
 ---
-description: zoneA updates an open-rw datasource
-user: zoneA
-method: POST
-url: /api/latest/datasources/ds-open-rw
-headers:
-  - "Content-Type: application/json"
-body: >-
-  {
-    "description" : "changed by zoneA",
-    "type" : {
-      "name" : "HTTP",
-      "parameters" : {}
-    },
-    "runParameters" : {}
-  }
-response:
-  code: 200
-  content: >-
-    {
-      "action" : "updateDataSource",
-      "result" : "success",
-      "data" : {
-        "datasources" : [
-          {
-            "id" : "ds-open-rw",
-            "name" : "",
-            "description" : "changed by zoneA",
-            "type" : {
-              "name" : "HTTP",
-              "parameters" : {
-                "url" : "",
-                "headers" : [],
-                "params" : [],
-                "path" : "",
-                "checkSsl" : false,
-                "maxParallelReq" : 10,
-                "requestTimeout" : 300,
-                "requestMethod" : "GET",
-                "requestMode" : {
-                  "name" : "byNode"
-                },
-                "onMissing" : {
-                  "name" : "delete"
-                }
-              }
-            },
-            "runParameters" : {
-              "onGeneration" : false,
-              "onNewNode" : false,
-              "schedule" : {
-                "type" : "notscheduled",
-                "duration" : 300
-              }
-            },
-            "updateTimeout" : 300,
-            "enabled" : false,
-            "security" : "open-rw"
-          }
-        ]
-      }
-    }
----
 description: zoneA can not update an open-ro datasource
 user: zoneA
 method: POST
@@ -1564,19 +1327,6 @@ response:
       "data" : "Data for all nodes, for data source 'ds-zone-a', are going to be updated"
     }
 ---
-description: zoneA reloads an open-rw datasource
-user: zoneA
-method: POST
-url: /api/latest/datasources/reload/ds-open-rw
-response:
-  code: 200
-  content: >-
-    {
-      "action" : "reloadOneDatasourceAllNodes",
-      "result" : "success",
-      "data" : "Data for all nodes, for data source 'ds-open-rw', are going to be updated"
-    }
----
 description: zoneA can not reload an open-ro datasource
 user: zoneA
 method: POST
@@ -1671,14 +1421,14 @@ response:
 description: noTenant can not clear on a node it does not see
 user: noTenant
 method: POST
-url: /api/latest/datasources/clear/ds-open-rw/node/node1
+url: /api/latest/datasources/clear/ds-open-ro/node/node1
 response:
   code: 500
   content: >-
     {
       "action" : "clearValueOneDatasourceOneNode",
       "result" : "error",
-      "errorDetails" : "Could not clear data source property 'ds-open-rw'; cause was: Inconsistency: Node with ID 'node1' was not found"
+      "errorDetails" : "Could not clear data source property 'ds-open-ro'; cause was: Inconsistency: Node with ID 'node1' was not found"
     }
 ---
 description: zoneB, read-only, can not delete its datasource
