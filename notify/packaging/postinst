@@ -34,6 +34,9 @@ url = <API url>
 EOF
 fi
 
+# Fix permissions
+chmod 600 "${CONFFILE}"
+
 SYSTEMDFILE="/etc/systemd/system/rudder-notify.service"
 
 # create systemd service
