@@ -127,7 +127,6 @@ class RestDataSourceTenantFilesTest extends ZIOSpecDefault {
                List(
                  seed("ds-admin", None),
                  seed("ds-open-ro", Some(SecurityTag.OpenRo)),
-                 seed("ds-open-rw", Some(SecurityTag.OpenRw)),
                  seed("ds-zone-a", zoneA),
                  seed("ds-zone-b", Some(SecurityTag.ByTenants(Chunk(TenantId("zoneB")))))
                )

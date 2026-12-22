@@ -11,7 +11,6 @@ import Json.Encode exposing (Value, object)
 
 type SecurityTag
     = OpenRo
-    | OpenRw
     | ByTenants (List String)
 
 
@@ -23,12 +22,6 @@ decodeSecurityTag =
                 (\s ->
                     case s of
                         "open-ro" ->
-                            succeed OpenRo
-
-                        "open-rw" ->
-                            succeed OpenRw
-
-                        "open" ->
                             succeed OpenRo
 
                         _ ->
@@ -43,9 +36,6 @@ encodeSecurityTag tag =
     case tag of
         OpenRo ->
             Json.Encode.string "open-ro"
-
-        OpenRw ->
-            Json.Encode.string "open-rw"
 
         ByTenants tenants ->
             object [ ( "tenants", Json.Encode.list Json.Encode.string tenants ) ]
