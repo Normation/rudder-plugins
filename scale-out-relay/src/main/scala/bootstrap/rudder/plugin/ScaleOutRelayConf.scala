@@ -41,7 +41,6 @@ import bootstrap.liftweb.RudderConfig
 import com.normation.plugins.PluginStatus
 import com.normation.plugins.RudderPluginModule
 import com.normation.plugins.scaleoutrelay.CheckRudderPluginEnableImpl
-import com.normation.plugins.scaleoutrelay.LdapDeleteNodeEntryService
 import com.normation.plugins.scaleoutrelay.ScalaOutRelayPluginDef
 import com.normation.plugins.scaleoutrelay.ScaleOutRelayAgentSpecificGeneration
 import com.normation.plugins.scaleoutrelay.ScaleOutRelayService
@@ -67,8 +66,7 @@ object ScaleOutRelayConf extends RudderPluginModule {
     RudderConfig.woDirectiveRepository,
     RudderConfig.woRuleRepository,
     RudderConfig.policyServerManagementService,
-    RudderConfig.eventLogRepository,
-    new LdapDeleteNodeEntryService(RudderConfig.rwLdap, RudderConfig.nodeDit)
+    RudderConfig.eventLogRepository
   )
 
   // add policy generation for relay
