@@ -41,3 +41,6 @@ verify=True
 
 EOF
 fi
+
+# Fix permissions
+chmod 600 "${CONFFILE}"
