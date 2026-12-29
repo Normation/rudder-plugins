@@ -25,3 +25,7 @@ rudderAPIURL = https://localhost/rudder/api/latest
 rudderAPIToken = YOUR_RUDDER_API_TOKEN
 EOF
 fi
+
+# Fix permissions
+chmod 600 "${CONFFILE}"
+
