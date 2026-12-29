@@ -83,10 +83,11 @@ import zio.test.junit.ZTestJUnitRunner
 
 /*
  * Create a test server that will act as the datasource endpoint.
- * The server answers to three main URLs set:
+ * The server answers to four main URLs set:
  * - /status: just to check server is up
  * - /datasources/...: test json query, expected answers, what happens on 404, special cases with arrays, etc
  * - /datasources/parallel: test that datasource parallel limits are well set and respected
+ * - /datasources/echo/...: answers with the URL, then the headers of the request, one by line
  */
 
 object ZioCmdbServer {
@@ -289,6 +290,12 @@ class ZioCmdbServer(
     val router: Http[Any, Throwable, Request, Response] = Http.collectHttp[Request] {
       case GET -> !! / "status"                           =>
         Http.collectZIO[Request] { case _ => Response.text("ok").succeed }
+      case _ -> "" /: "datasources" /: "echo" /: _        =>
+        Http.collectZIO[Request] {
+          case r =>
+            val headers = r.headers.toList.map { case (name, value) => s"${name.toLowerCase}:${value}" }
+            Response.text((r.url.encode :: headers).mkString("\n")).succeed
+        }
       case _ -> "" /: "datasources" /: "parallel" /: path =>
         ioCountService.contramap[Request](_.setPath(Path.root.concat(path)))
 
@@ -486,6 +493,37 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
         } yield assert(res1)(isSome(equalTo("ok"))) && assert(res2)(isSome(equalTo("datasources:ok")))
 
       }),
+      suite("Sent HTTP request") {
+        def send(
+            method:  HttpMethod,
+            path:    String,
+            params:  Map[String, String] = Map(),
+            headers: Map[String, String] = Map()
+        ): IOResult[(String, List[String])] = {
+          QueryHttp
+            .QUERY(method, URI.create(s"${REST_SERVER_URL}/echo${path}"), headers, params, false, 5.seconds, 5.seconds)
+            .notOptional("Test server must answer")
+            .map(_.split("\n").toList)
+            .map(lines => (lines.head, lines.tail))
+        }
+
+        Chunk(
+          test("does not encode the URL again") {
+            for {
+              get  <- send(HttpMethod.GET, "/a%20b/%C3%A9?z=a%26b")
+              post <- send(HttpMethod.POST, "/a%20b/%C3%A9?z=a%26b", params = Map("k" -> "v"))
+            } yield {
+              assert(get._1)(equalTo("/datasources/echo/a%20b/%C3%A9?z=a%26b")) &&
+              assert(post._1)(equalTo("/datasources/echo/a%20b/%C3%A9?z=a%26b"))
+            }
+          },
+          test("encodes GET parameters only once") {
+            for {
+              res <- send(HttpMethod.GET, "/a%20b?z=1", params = Map("k" -> "a&b:%"))
+            } yield assert(res._1)(equalTo("/datasources/echo/a%20b?z=1&k=a%26b%3A%25"))
+          }
+        )
+      },
       suite("Array validation with [*]")(
         suite("with [*]")((0 until testArray.size).map(i => testOneArrayValidation("$.[*]", i, _._2))),
         suite("with [:1]")((0 until testArray.size).map(i => testOneArrayValidation("$.[:1]", i, _._3)))

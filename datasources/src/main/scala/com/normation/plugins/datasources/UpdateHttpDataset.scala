@@ -248,6 +248,18 @@ object InterpolatedUrl {
  */
 object QueryHttp {
 
+  // the URL is already encoded: without `build(true)`, its '%' would be encoded again
+  private def withQueryParams(url: URI, params: Map[String, String]): URI = {
+    if (params.isEmpty) url
+    else {
+      UriComponentsBuilder
+        .fromUri(url)
+        .query(RestClientUtils.formUrlEncodedBody(params.toList))
+        .build(true)
+        .toUri
+    }
+  }
+
   /*
    * Simple synchronous http get/post, return the response
    * body as a string.
@@ -275,20 +287,10 @@ object QueryHttp {
         .tap(b => {
           method match {
             case HttpMethod.GET  =>
-              b.uri(
-                UriComponentsBuilder
-                  .fromUri(url)
-                  .query(RestClientUtils.formUrlEncodedBody(params.toList))
-                  .build
-                  .toUri
-              )
+              b.uri(withQueryParams(url, params))
             case HttpMethod.POST =>
-              b.uri(
-                UriComponentsBuilder
-                  .fromUri(url)
-                  .build
-                  .toUri
-              ).header("Content-Type", "application/x-www-form-urlencoded")
+              b.uri(url)
+                .header("Content-Type", "application/x-www-form-urlencoded")
                 .POST(HttpRequest.BodyPublishers.ofString(RestClientUtils.formUrlEncodedBody(params.toList)))
           }
         })
