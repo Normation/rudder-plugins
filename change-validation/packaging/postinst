@@ -34,11 +34,19 @@ su -s /bin/sh rudder-webapp <<'EOF'
   ${PSQL} -d ${SQL_DATABASE} -f /opt/rudder/share/plugins/change-validation/change-validation-schema.sql
   echo " Done"
 
-  # Notification's configuration file
+  # Copy notification templates as the webapp user
   mkdir -p /var/rudder/plugins/change-validation
   cp /opt/rudder/share/plugins/change-validation/validation-mail.template /var/rudder/plugins/change-validation
   cp /opt/rudder/share/plugins/change-validation/deployment-mail.template /var/rudder/plugins/change-validation
   cp /opt/rudder/share/plugins/change-validation/cancelled-mail.template /var/rudder/plugins/change-validation
   cp /opt/rudder/share/plugins/change-validation/deployed-mail.template /var/rudder/plugins/change-validation
 EOF
-cp /opt/rudder/share/plugins/change-validation/change-validation.conf /opt/rudder/etc/plugins/
+
+# Jetty runs as rudder-webapp on 9.2. Keep the SMTP password private to that account.
+config=/opt/rudder/etc/plugins/change-validation.conf
+if [ -f "$config" ]; then
+  chmod 600 "$config"
+  chown rudder-webapp:root "$config"
+else
+  install -T -m 600 -o rudder-webapp -g root /opt/rudder/share/plugins/change-validation/change-validation.conf "$config"
+fi
