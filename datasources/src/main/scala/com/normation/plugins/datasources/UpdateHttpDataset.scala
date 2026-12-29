@@ -248,6 +248,13 @@ object InterpolatedUrl {
  */
 object QueryHttp {
 
+  /*
+   * Headers that the HTTP client sets itself: it refuses to build a request when they are given, so we ignore them.
+   * See https://issues.rudder.io/issues/30486
+   */
+  private val managedHeaders = Set("connection", "content-length", "expect", "host", "upgrade")
+  def isManagedHeader(name: String): Boolean = managedHeaders.contains(name.toLowerCase)
+
   // the URL is already encoded: without `build(true)`, its '%' would be encoded again
   private def withQueryParams(url: URI, params: Map[String, String]): URI = {
     if (params.isEmpty) url
@@ -281,16 +288,19 @@ object QueryHttp {
     }
 
     val request = IOResult.attempt {
+      val userHeaders    = headers.toList.filterNot { case (name, _) => isManagedHeader(name) }
+      val hasContentType = userHeaders.exists { case (name, _) => name.equalsIgnoreCase("Content-Type") }
+
       HttpRequest.newBuilder
         .timeout(readTimeOut.asJava)
-        .tap(b => if (headers.nonEmpty) b.headers(headers.toSeq.flatMap { case (k, v) => List(k, v) }*) else b)
+        .tap(b => userHeaders.foreach { case (name, value) => b.header(name, value) })
         .tap(b => {
           method match {
             case HttpMethod.GET  =>
               b.uri(withQueryParams(url, params))
             case HttpMethod.POST =>
               b.uri(url)
-                .header("Content-Type", "application/x-www-form-urlencoded")
+                .tap(b => if (hasContentType) b else b.header("Content-Type", "application/x-www-form-urlencoded"))
                 .POST(HttpRequest.BodyPublishers.ofString(RestClientUtils.formUrlEncodedBody(params.toList)))
           }
         })

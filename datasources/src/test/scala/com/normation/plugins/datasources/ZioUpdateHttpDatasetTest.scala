@@ -521,6 +521,35 @@ class ZioUpdateHttpDatasetTest extends ZIOSpecDefault {
             for {
               res <- send(HttpMethod.GET, "/a%20b?z=1", params = Map("k" -> "a&b:%"))
             } yield assert(res._1)(equalTo("/datasources/echo/a%20b?z=1&k=a%26b%3A%25"))
+          },
+          test("ignores headers managed by the HTTP client") {
+            val managed = Map(
+              "Host"           -> "ignored",
+              "connection"     -> "ignored",
+              "Content-Length" -> "42",
+              "EXPECT"         -> "ignored",
+              "Upgrade"        -> "ignored"
+            )
+            for {
+              get  <- send(HttpMethod.GET, "/a", headers = managed + ("X-Foo" -> "bar"))
+              post <- send(HttpMethod.POST, "/a", headers = managed + ("X-Foo" -> "bar"))
+            } yield {
+              assert(List(get._2, post._2))(
+                forall(contains("x-foo:bar") && not(exists(endsWithString(":ignored"))) && not(contains("content-length:42")))
+              )
+            }
+          },
+          test("has a single content type for POST") {
+            def contentType(headers: Map[String, String]) =
+              send(HttpMethod.POST, "/a", headers = headers).map(_._2.filter(_.startsWith("content-type:")))
+
+            for {
+              default <- contentType(Map())
+              user    <- contentType(Map("content-type" -> "application/json"))
+            } yield {
+              assert(default)(equalTo(List("content-type:application/x-www-form-urlencoded"))) &&
+              assert(user)(equalTo(List("content-type:application/json")))
+            }
           }
         )
       },

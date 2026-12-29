@@ -200,6 +200,22 @@ class HttpQueryDataSourceService(
       s"Error when fetching data from data source '${datasource.name.value}' (${datasource.id.value}) for node '${nodeId.value}'"
     )
   }
+
+  // done once for each run: on each request, it would be logged for each node
+  private def warnIgnoredHeaders(datasource: DataSource): UIO[Unit] = {
+    val ignored = datasource.sourceType match {
+      case http: DataSourceType.HTTP => http.headers.keys.filter(QueryHttp.isManagedHeader).toList.sorted
+    }
+    ZIO
+      .unless(ignored.isEmpty) {
+        DataSourceLoggerPure.warn(
+          s"Data source '${datasource.name.value}' (${datasource.id.value}): headers ${ignored.mkString("'", "', '", "'")} " +
+          s"are managed by the HTTP client and are ignored"
+        )
+      }
+      .unit
+  }
+
   private def query[T](
       actionName: String,
       datasource: DataSource,
@@ -211,6 +227,7 @@ class HttpQueryDataSourceService(
   ): IOResult[T] = {
     // We need to special case by type of datasource
     (for {
+      _   <- warnIgnoredHeaders(datasource)
       res <- (datasource.sourceType match {
                case t: DataSourceType.HTTP =>
                  (t.requestMode match {
