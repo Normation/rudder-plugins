@@ -2,29 +2,36 @@ package com.normation.plugins.scaleoutrelay
 
 import com.normation.errors.*
 import com.normation.inventory.domain.NodeId
+import com.normation.rudder.domain.nodes.NodeGroup
 import com.normation.rudder.domain.nodes.NodeGroupCategoryId
 import com.normation.rudder.domain.nodes.NodeKind
 import com.normation.rudder.domain.policies.*
 import com.normation.rudder.facts.nodes.CoreNodeFact
-import com.normation.rudder.facts.nodes.NodeFactChangeEvent
 import com.normation.rudder.facts.nodes.NodeFactRepository
 import com.normation.rudder.facts.nodes.SelectNodeStatus
 import com.normation.rudder.repository.EventLogRepository
+import com.normation.rudder.repository.RoDirectiveRepository
+import com.normation.rudder.repository.RoNodeGroupRepository
+import com.normation.rudder.repository.RoRuleRepository
 import com.normation.rudder.repository.WoDirectiveRepository
 import com.normation.rudder.repository.WoNodeGroupRepository
 import com.normation.rudder.repository.WoRuleRepository
 import com.normation.rudder.services.servers.PolicyServer
 import com.normation.rudder.services.servers.PolicyServerConfigurationObjects
 import com.normation.rudder.services.servers.PolicyServerManagementService
+import com.normation.rudder.services.servers.PolicyServersUpdateCommand
 import com.normation.rudder.tenants.ChangeContext
 import com.normation.rudder.tenants.QueryContext
 import zio.*
 import zio.syntax.*
 
 class ScaleOutRelayService(
+    roNodeGroupRepository:         RoNodeGroupRepository,
     woLDAPNodeGroupRepository:     WoNodeGroupRepository,
     nodeFactRepository:            NodeFactRepository,
+    roDirectiveRepository:         RoDirectiveRepository,
     woDirectiveRepository:         WoDirectiveRepository,
+    roRuleRepository:              RoRuleRepository,
     woRuleRepository:              WoRuleRepository,
     policyServerManagementService: PolicyServerManagementService,
     actionLogger:                  EventLogRepository
@@ -39,60 +46,87 @@ class ScaleOutRelayService(
       nodeInfo <- nodeFactRepository
                     .get(nodeId)(using qr, SelectNodeStatus.Accepted)
                     .notOptional(s"Node with UUID ${nodeId.value} is missing and can not be upgraded to relay")
-      _        <- ZIO.when(!nodeInfo.rudderSettings.isPolicyServer) {
-                    createRelayFromNode(nodeInfo)
-                  }
+      _        <- createRelayFromNode(nodeInfo)
       _        <- ScaleOutRelayLoggerPure.debug(s"End of promoting node '${nodeId.value}' to relay")
     } yield () // policy generation will be started if needed by NodeFact event handler
   }
 
+  /*
+   * Set the kind of the node, and create the system objects of a relay that don't exist yet. On a relay, it completes a
+   * previous promotion that failed.
+   */
   private[scaleoutrelay] def createRelayFromNode(
       nodeInfo: CoreNodeFact
   )(implicit cc: ChangeContext): IOResult[Unit] = {
 
-    val objects = PolicyServerConfigurationObjects.getConfigurationObject(nodeInfo.id)
+    val objects   = PolicyServerConfigurationObjects.getConfigurationObject(nodeInfo.id)
+    val wasSimple = !nodeInfo.rudderSettings.isPolicyServer
+
+    // An existing group, directive or rule is kept as it is. We want to know if it exists for real, whatever the actor can see.
+    def createIfMissing(existing: IOResult[Option[Any]])(create: IOResult[Any]): IOResult[Unit] = {
+      existing.flatMap(x => ZIO.when(x.isEmpty)(create)).unit
+    }
+
+    def createGroup(g: NodeGroup): IOResult[Unit] = {
+      createIfMissing(roNodeGroupRepository.getNodeGroupOpt(g.id)(using QueryContext.systemQC))(
+        woLDAPNodeGroupRepository.create(g, NodeGroupCategoryId(SYSTEM_GROUPS))
+      )
+    }
+
+    def createDirective(id: ActiveTechniqueId, d: Directive): IOResult[Unit] = {
+      createIfMissing(roDirectiveRepository.getDirective(d.id.uid)(using QueryContext.systemQC))(
+        woDirectiveRepository.saveSystemDirective(id, d)
+      )
+    }
+
+    def createRule(r: Rule): IOResult[Unit] = {
+      createIfMissing(roRuleRepository.getOpt(r.id)(using QueryContext.systemQC))(woRuleRepository.create(r))
+    }
 
     def createSystemObjects(relay: CoreNodeFact): IOResult[Unit] = {
       for {
+        // the kind is already changed: log it now, so that it is logged even if a next step fails
+        _ <- ZIO.when(wasSimple)(actionLogger.savePromoteToRelay(cc.modId, cc.actor, relay.toNodeInfo, cc.message))
         _ <- ScaleOutRelayLoggerPure.trace(s"[promote ${relay.id.value}] create new special targets")
-        _ <-
-          ZIO.foreach(objects.targets)(t => woLDAPNodeGroupRepository.createPolicyServerTarget(t))
+        _ <- ZIO.foreachDiscard(objects.targets)(t => woLDAPNodeGroupRepository.createPolicyServerTarget(t))
         _ <- ScaleOutRelayLoggerPure.trace(s"[promote ${relay.id.value}] create new system groups")
-        _ <- ZIO.foreach(objects.groups)(g => woLDAPNodeGroupRepository.create(g, NodeGroupCategoryId(SYSTEM_GROUPS)))
+        _ <- ZIO.foreachDiscard(objects.groups)(createGroup(_))
         _ <- ScaleOutRelayLoggerPure.trace(s"[promote ${relay.id.value}] create new system directives")
-        _ <- ZIO.foreach(objects.directives.toList) { (t, d) =>
-               woDirectiveRepository.saveSystemDirective(ActiveTechniqueId(t.value), d)
-             }
+        _ <- ZIO.foreachDiscard(objects.directives) { case (t, d) => createDirective(ActiveTechniqueId(t.value), d) }
         _ <- ScaleOutRelayLoggerPure.trace(s"[promote ${relay.id.value}] create new system rules")
-        _ <- ZIO.foreach(objects.rules)(r => woRuleRepository.create(r))
-
-        // save the relay in the rudder_policy_servers entry in LDAP
-        existingPolicyServers <- policyServerManagementService.getPolicyServers()
-        newPolicyServers       = existingPolicyServers.copy(relays = PolicyServer(relay.id, Nil) :: existingPolicyServers.relays)
-        _                     <- policyServerManagementService.savePolicyServers(newPolicyServers)
-
-        _ <- actionLogger.savePromoteToRelay(cc.modId, cc.actor, relay.toNodeInfo, cc.message)
+        _ <- ZIO.foreachDiscard(objects.rules)(createRule(_))
+        _ <- policyServerManagementService.updatePolicyServers(
+               PolicyServersUpdateCommand.Add(PolicyServer(relay.id, Nil)) :: Nil,
+               cc.modId,
+               cc.actor
+             )
       } yield {}
     }
 
-    val promote = nodeFactRepository.changeKind(nodeInfo.id, NodeKind.Relay)(createSystemObjects).unit
-
-    promote.tap(_ => ScaleOutRelayLoggerPure.info(s"Successfully promoted node '${nodeInfo.id.value}' to relay")).catchAll {
-      err =>
-        val msg = s"Promote node ${nodeInfo.id.value} have failed. Change were reverted. Cause was: ${err.fullMsg}"
-        (for {
-          _ <- ScaleOutRelayLoggerPure.debug(s"[promote ${nodeInfo.id.value}] error, start reverting")
-          _ <-
-            demoteRelay(nodeInfo, objects)
-              .tapError(err => {
-                ScaleOutRelayLoggerPure.error(
-                  s"Error when reverting node promotion, this may prevent from promoting node again, so you should likely delete stale groups, directives and rules from LDAP: ${err.fullMsg}"
-                )
-              })
-              .ignore
-          _ <- ScaleOutRelayLoggerPure.error(msg)
-        } yield {}) *> Unexpected(msg).fail
+    def revert(relay: CoreNodeFact): UIO[Unit] = {
+      demoteRelay(relay).foldZIO(
+        err => {
+          ScaleOutRelayLoggerPure.error(
+            s"Error when reverting promotion of node '${nodeInfo.id.value}': promote it again to complete the change, " +
+            s"or demote it to delete the remaining system objects. Cause was: ${err.fullMsg}"
+          )
+        },
+        _ => ScaleOutRelayLoggerPure.info(s"Promotion of node '${nodeInfo.id.value}' was reverted")
+      )
     }
+
+    for {
+      // what to revert: nothing for a node that was already a relay, other nodes may use it
+      promoted <- Ref.make(Option.empty[CoreNodeFact])
+      _        <- nodeFactRepository
+                    .changeKind(nodeInfo.id, NodeKind.Relay)(relay =>
+                      promoted.set(Option.when(wasSimple)(relay)) *> createSystemObjects(relay)
+                    )
+                    .tapError(_ => promoted.get.flatMap(ZIO.foreachDiscard(_)(revert)))
+                    .chainError(s"Promotion of node '${nodeInfo.id.value}' to relay failed")
+                    .tapError(err => ScaleOutRelayLoggerPure.error(err.fullMsg))
+      _        <- ScaleOutRelayLoggerPure.info(s"Successfully promoted node '${nodeInfo.id.value}' to relay")
+    } yield ()
   }
 
   def demoteRelayToNode(nodeId: NodeId)(implicit cc: ChangeContext): IOResult[Unit] = {
@@ -106,82 +140,38 @@ class ScaleOutRelayService(
                     .get(nodeId)
                     .notOptional(s"Relay with UUID ${nodeId.value} is missing and can not be demoted to node")
       nodes    <- nodeFactRepository.getAll()
-      _        <- if (nodeInfo.rudderSettings.isPolicyServer) {
-                    val managedNodes = {
-                      Set
-                        .from(
-                          nodes
-                            .filter((_, nodeFact) => nodeFact.rudderSettings.policyServerId == nodeId)
-                            .keySet
-                        )
-                        .excl(nodeId) // node is managed by itself
-                    }
+      managed   = nodes.collect { case (id, n) if n.rudderSettings.policyServerId == nodeId && id != nodeId => id }.toList
+      _        <- ZIO.when(managed.nonEmpty) {
+                    val targets = managed.map(n => s"'${n.value}'").sorted.mkString(", ")
+                    val errMsg  = s"Relay '${nodeId.value}' cannot be demoted to simple node " +
+                      s"because it is the policy server of the following nodes : \n" +
+                      s"${targets} \n" +
+                      s"These nodes must be assigned to a different policy server before relay '${nodeId.value}' can be demoted."
 
-                    if (managedNodes.isEmpty) {
-                      val configObjects = PolicyServerConfigurationObjects.getConfigurationObject(nodeInfo.id)
-                      demoteRelay(nodeInfo, configObjects).unit *>
-                      actionLogger.saveDemoteToNode(cc.modId, cc.actor, nodeInfo.toNodeInfo, cc.message)
-                    } else {
-                      val targets = managedNodes.map(n => s"'${n.value}'").mkString(", ")
-                      val errMsg  = s"Relay '${nodeId.value}' cannot be demoted to simple node " +
-                        s"because it is the policy server of the following nodes : \n" +
-                        s"${targets} \n" +
-                        s"These nodes must be assigned to a different policy server before relay '${nodeId.value}' can be demoted."
-
-                      ScaleOutRelayLoggerPure.debug(errMsg) *>
-                      Inconsistency(errMsg).fail
-
-                    }
-
-                  } else {
-                    ScaleOutRelayLoggerPure.debug(s"Node '${nodeId.value}' is already a simple node, nothing to do.") *>
-                    ZIO.unit
+                    ScaleOutRelayLoggerPure.debug(errMsg) *> Inconsistency(errMsg).fail
                   }
+      // on a simple node, it deletes what remains of a previous demotion
+      _        <- demoteRelay(nodeInfo)
       _        <- ScaleOutRelayLoggerPure.debug(s"End of demoting relay '${nodeId.value}' to node")
     } yield () // policy generation will be started if needed by NodeFact event handler
 
   }
 
-  private[scaleoutrelay] def demoteRelay(
-      newInfo: CoreNodeFact,
-      objects: PolicyServerConfigurationObjects
-  )(implicit cc: ChangeContext): IOResult[Unit] = {
-    val targets    = objects.targets.map(t => {
-      woLDAPNodeGroupRepository
-        .deletePolicyServerTarget(t)
-        .chainError(s"Demote relay failed: removing policy server target  for node '${newInfo.id.value}' failed")
+  private[scaleoutrelay] def demoteRelay(node: CoreNodeFact)(implicit cc: ChangeContext): IOResult[Unit] = {
+    val saveLog: IOResult[Unit] = {
+      ZIO
+        .when(node.rudderSettings.isPolicyServer)(actionLogger.saveDemoteToNode(cc.modId, cc.actor, node.toNodeInfo, cc.message))
         .unit
-    })
-    val groups     = objects.groups.map(g => {
-      woLDAPNodeGroupRepository
-        .delete(g.id)
-        .chainError(s"Demote relay failed: removing node group '${g.id.serialize}' failed")
-        .unit
-    })
-    val directives = objects.directives.toList.map(d => {
-      woDirectiveRepository
-        .deleteSystemDirective(d._2.id.uid)
-        .chainError(s"Demote relay failed: removing directive '${d._2.id.debugString}' failed")
-        .unit
-    })
-    val rules      = objects.rules.map(r => {
-      woRuleRepository
-        .deleteSystemRule(r.id)
-        .tapError { err =>
-          ScaleOutRelayLoggerPure.info(s"Trying to remove residual object rule ${r.id.serialize}: ${err.fullMsg}")
-        }
-        .ignore
-    })
+    }
 
-    // system objects are deleted before the policy generation that the change triggers, see https://issues.rudder.io/issues/28617
+    // The kind is already changed when these steps run: each one is done even if the other fails.
+    // System objects are deleted before the policy generation that the change triggers, see https://issues.rudder.io/issues/28617
     nodeFactRepository
-      .changeKind(newInfo.id, NodeKind.Node)(_ => (targets ::: groups ::: directives ::: rules).accumulate(identity).unit)
-      .chainError(s"Demote relay failed for node '${newInfo.id.value}'")
-      .flatMap(_.event match {
-        // the promotion to revert was refused before any change
-        case _: NodeFactChangeEvent.Noop => ScaleOutRelayLoggerPure.debug(s"Node '${newInfo.id.value}' is already a simple node")
-        case _ =>
-          ScaleOutRelayLoggerPure.info(s"Successfully demoted node '${newInfo.id.value}' from relay to simple node")
+      .changeKind(node.id, NodeKind.Node)(_ => {
+        List(saveLog, policyServerManagementService.deleteRelaySystemObjects(node.id)).accumulate(identity).unit
       })
+      .chainError(s"Demote relay failed for node '${node.id.value}'")
+      .tap(_ => ScaleOutRelayLoggerPure.info(s"Node '${node.id.value}' is now a simple node"))
+      .unit
   }
 }

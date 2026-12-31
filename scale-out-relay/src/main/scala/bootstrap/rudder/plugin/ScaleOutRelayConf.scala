@@ -61,9 +61,12 @@ object ScaleOutRelayConf extends RudderPluginModule {
   lazy val api = new ScaleOutRelayApiImpl(scaleOutRelayService, RudderConfig.stringUuidGenerator)
 
   lazy val scaleOutRelayService = new ScaleOutRelayService(
+    RudderConfig.roNodeGroupRepository,
     RudderConfig.woNodeGroupRepository,
     RudderConfig.nodeFactRepository,
+    RudderConfig.roDirectiveRepository,
     RudderConfig.woDirectiveRepository,
+    RudderConfig.roRuleRepository,
     RudderConfig.woRuleRepository,
     RudderConfig.policyServerManagementService,
     RudderConfig.eventLogRepository
