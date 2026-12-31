@@ -2,14 +2,13 @@ package com.normation.plugins.scaleoutrelay
 
 import com.normation.errors.*
 import com.normation.inventory.domain.NodeId
-import com.normation.ldap.sdk.LDAPConnectionProvider
-import com.normation.ldap.sdk.RwLDAPConnection
-import com.normation.rudder.domain.NodeDit
 import com.normation.rudder.domain.nodes.NodeGroupCategoryId
 import com.normation.rudder.domain.nodes.NodeKind
 import com.normation.rudder.domain.policies.*
 import com.normation.rudder.facts.nodes.CoreNodeFact
+import com.normation.rudder.facts.nodes.NodeFactChangeEvent
 import com.normation.rudder.facts.nodes.NodeFactRepository
+import com.normation.rudder.facts.nodes.SelectNodeStatus
 import com.normation.rudder.repository.EventLogRepository
 import com.normation.rudder.repository.WoDirectiveRepository
 import com.normation.rudder.repository.WoNodeGroupRepository
@@ -19,32 +18,8 @@ import com.normation.rudder.services.servers.PolicyServerConfigurationObjects
 import com.normation.rudder.services.servers.PolicyServerManagementService
 import com.normation.rudder.tenants.ChangeContext
 import com.normation.rudder.tenants.QueryContext
-import com.softwaremill.quicklens.*
 import zio.*
 import zio.syntax.*
-
-/*
- * We need a low level tool to delete the LDAP entry under ou=Nodes,cn=rudder-configuration because we need
- * to change one of its structural type in a way that is not liked by ldap and causes:
- *   BackendException: Error when doing action 'modify' with and LDIF change request: structural object class
- *   modification from 'rudderNode' to 'rudderPolicyServer' not allowed
- */
-trait DeleteNodeEntryService {
-  def delete(nodeId: NodeId): IOResult[Unit]
-}
-
-class LdapDeleteNodeEntryService(
-    ldap: LDAPConnectionProvider[RwLDAPConnection],
-    dit:  NodeDit
-) extends DeleteNodeEntryService {
-  override def delete(nodeId: NodeId): IOResult[Unit] = {
-    val dn = dit.NODES.NODE.dn(nodeId.value)
-    for {
-      con <- ldap
-      _   <- con.delete(dn).chainError(s"Error when trying to delete node '${nodeId.value}'")
-    } yield ()
-  }
-}
 
 class ScaleOutRelayService(
     woLDAPNodeGroupRepository:     WoNodeGroupRepository,
@@ -52,8 +27,7 @@ class ScaleOutRelayService(
     woDirectiveRepository:         WoDirectiveRepository,
     woRuleRepository:              WoRuleRepository,
     policyServerManagementService: PolicyServerManagementService,
-    actionLogger:                  EventLogRepository,
-    deleteNodeService:             DeleteNodeEntryService
+    actionLogger:                  EventLogRepository
 ) {
   val SYSTEM_GROUPS = "SystemGroups"
 
@@ -63,11 +37,10 @@ class ScaleOutRelayService(
     for {
       _        <- ScaleOutRelayLoggerPure.debug(s"Start of promoting node '${nodeId.value}' to relay")
       nodeInfo <- nodeFactRepository
-                    .get(nodeId)
+                    .get(nodeId)(using qr, SelectNodeStatus.Accepted)
                     .notOptional(s"Node with UUID ${nodeId.value} is missing and can not be upgraded to relay")
       _        <- ZIO.when(!nodeInfo.rudderSettings.isPolicyServer) {
-                    val updatedNode: CoreNodeFact = NodeToPolicyServer(nodeInfo)
-                    createRelayFromNode(updatedNode)
+                    createRelayFromNode(nodeInfo)
                   }
       _        <- ScaleOutRelayLoggerPure.debug(s"End of promoting node '${nodeId.value}' to relay")
     } yield () // policy generation will be started if needed by NodeFact event handler
@@ -79,34 +52,30 @@ class ScaleOutRelayService(
 
     val objects = PolicyServerConfigurationObjects.getConfigurationObject(nodeInfo.id)
 
-    val promote = for {
-      _ <- ScaleOutRelayLoggerPure.trace(s"[promote ${nodeInfo.id.value}] delete node entry")
-      _ <- deleteNodeService.delete(nodeInfo.id)
-      _ <- ScaleOutRelayLoggerPure.trace(s"[promote ${nodeInfo.id.value}] create entry with relay status")
-      // we are force to delete the node, then create it again, because we are allowed to change it's structural
-      // class hierarchy in LDAP, which leads to error: BackendException: Error when doing action 'modify' with and LDIF change request:
-      // structural object class modification from 'rudderNode' to 'rudderPolicyServer' not allowed
+    def createSystemObjects(relay: CoreNodeFact): IOResult[Unit] = {
+      for {
+        _ <- ScaleOutRelayLoggerPure.trace(s"[promote ${relay.id.value}] create new special targets")
+        _ <-
+          ZIO.foreach(objects.targets)(t => woLDAPNodeGroupRepository.createPolicyServerTarget(t))
+        _ <- ScaleOutRelayLoggerPure.trace(s"[promote ${relay.id.value}] create new system groups")
+        _ <- ZIO.foreach(objects.groups)(g => woLDAPNodeGroupRepository.create(g, NodeGroupCategoryId(SYSTEM_GROUPS)))
+        _ <- ScaleOutRelayLoggerPure.trace(s"[promote ${relay.id.value}] create new system directives")
+        _ <- ZIO.foreach(objects.directives.toList) { (t, d) =>
+               woDirectiveRepository.saveSystemDirective(ActiveTechniqueId(t.value), d)
+             }
+        _ <- ScaleOutRelayLoggerPure.trace(s"[promote ${relay.id.value}] create new system rules")
+        _ <- ZIO.foreach(objects.rules)(r => woRuleRepository.create(r))
 
-      _ <- nodeFactRepository.save(nodeInfo)
-      _ <- ScaleOutRelayLoggerPure.trace(s"[promote ${nodeInfo.id.value}] create new special targets")
-      _ <-
-        ZIO.foreach(objects.targets)(t => woLDAPNodeGroupRepository.createPolicyServerTarget(t))
-      _ <- ScaleOutRelayLoggerPure.trace(s"[promote ${nodeInfo.id.value}] create new system groups")
-      _ <- ZIO.foreach(objects.groups)(g => woLDAPNodeGroupRepository.create(g, NodeGroupCategoryId(SYSTEM_GROUPS)))
-      _ <- ScaleOutRelayLoggerPure.trace(s"[promote ${nodeInfo.id.value}] create new system directives")
-      _ <- ZIO.foreach(objects.directives.toList) { (t, d) =>
-             woDirectiveRepository.saveSystemDirective(ActiveTechniqueId(t.value), d)
-           }
-      _ <- ScaleOutRelayLoggerPure.trace(s"[promote ${nodeInfo.id.value}] create new system rules")
-      _ <- ZIO.foreach(objects.rules)(r => woRuleRepository.create(r))
+        // save the relay in the rudder_policy_servers entry in LDAP
+        existingPolicyServers <- policyServerManagementService.getPolicyServers()
+        newPolicyServers       = existingPolicyServers.copy(relays = PolicyServer(relay.id, Nil) :: existingPolicyServers.relays)
+        _                     <- policyServerManagementService.savePolicyServers(newPolicyServers)
 
-      // save the relay in the rudder_policy_servers entry in LDAP
-      existingPolicyServers <- policyServerManagementService.getPolicyServers()
-      newPolicyServers       = existingPolicyServers.copy(relays = PolicyServer(nodeInfo.id, Nil) :: existingPolicyServers.relays)
-      _                     <- policyServerManagementService.savePolicyServers(newPolicyServers)
+        _ <- actionLogger.savePromoteToRelay(cc.modId, cc.actor, relay.toNodeInfo, cc.message)
+      } yield {}
+    }
 
-      _ <- actionLogger.savePromoteToRelay(cc.modId, cc.actor, nodeInfo.toNodeInfo, cc.message)
-    } yield {}
+    val promote = nodeFactRepository.changeKind(nodeInfo.id, NodeKind.Relay)(createSystemObjects).unit
 
     promote.tap(_ => ScaleOutRelayLoggerPure.info(s"Successfully promoted node '${nodeInfo.id.value}' to relay")).catchAll {
       err =>
@@ -176,16 +145,7 @@ class ScaleOutRelayService(
   private[scaleoutrelay] def demoteRelay(
       newInfo: CoreNodeFact,
       objects: PolicyServerConfigurationObjects
-  )(implicit cc: ChangeContext): ZIO[Any, Accumulated[RudderError], List[Unit]] = {
-
-    val old = PolicyServerToNode(newInfo)
-
-    val nPromoted       = deleteNodeService.delete(newInfo.id)
-    val nBeforePromoted = nodeFactRepository
-      .save(old)
-      .chainError(s"Demote relay failed: Setting node '${newInfo.id.value}' from relay to node failed")
-      .unit
-
+  )(implicit cc: ChangeContext): IOResult[Unit] = {
     val targets    = objects.targets.map(t => {
       woLDAPNodeGroupRepository
         .deletePolicyServerTarget(t)
@@ -213,22 +173,15 @@ class ScaleOutRelayService(
         .ignore
     })
 
-    // deletions should be done before changing node and trigger policy generation, see https://issues.rudder.io/issues/28617
-    ((targets ::: groups ::: directives ::: rules) :+ nPromoted :+ nBeforePromoted)
-      .accumulate(identity)
-      .tap(_ => ScaleOutRelayLoggerPure.info(s"Successfully demoted node '${newInfo.id.value}' from relay to simple node"))
+    // system objects are deleted before the policy generation that the change triggers, see https://issues.rudder.io/issues/28617
+    nodeFactRepository
+      .changeKind(newInfo.id, NodeKind.Node)(_ => (targets ::: groups ::: directives ::: rules).accumulate(identity).unit)
+      .chainError(s"Demote relay failed for node '${newInfo.id.value}'")
+      .flatMap(_.event match {
+        // the promotion to revert was refused before any change
+        case _: NodeFactChangeEvent.Noop => ScaleOutRelayLoggerPure.debug(s"Node '${newInfo.id.value}' is already a simple node")
+        case _ =>
+          ScaleOutRelayLoggerPure.info(s"Successfully demoted node '${newInfo.id.value}' from relay to simple node")
+      })
   }
-
-  private[scaleoutrelay] def NodeToPolicyServer(nodeInf: CoreNodeFact) = {
-    nodeInf
-      .modify(_.rudderSettings)
-      .setTo(nodeInf.rudderSettings.modify(_.kind).setTo(NodeKind.Relay))
-  }
-
-  private[scaleoutrelay] def PolicyServerToNode(nodeInf: CoreNodeFact) = {
-    nodeInf
-      .modify(_.rudderSettings)
-      .setTo(nodeInf.rudderSettings.modify(_.kind).setTo(NodeKind.Node))
-  }
-
 }
