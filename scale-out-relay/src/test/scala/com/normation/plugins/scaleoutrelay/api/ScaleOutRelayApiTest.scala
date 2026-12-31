@@ -6,7 +6,6 @@ import com.normation.errors.effectUioUnit
 import com.normation.inventory.domain.FullInventory
 import com.normation.inventory.domain.NodeId
 import com.normation.plugins.AlwaysEnabledPluginStatus
-import com.normation.plugins.scaleoutrelay.DeleteNodeEntryService
 import com.normation.plugins.scaleoutrelay.MockServices
 import com.normation.plugins.scaleoutrelay.ScaleOutRelayService
 import com.normation.rudder.api.ApiVersion
@@ -38,10 +37,7 @@ class ScaleOutRelayApiTest extends ZIOSpecDefault {
         restTestSetUp.mockDirectives.directiveRepo,
         restTestSetUp.mockRules.ruleRepo,
         mockServices.policyServerManagementService,
-        mockServices.eventLogRepo,
-        new DeleteNodeEntryService {
-          override def delete(nodeId: NodeId): IOResult[Unit] = ZIO.unit
-        }
+        mockServices.eventLogRepo
       ),
       restTestSetUp.uuidGen
     )(using AlwaysEnabledPluginStatus)
