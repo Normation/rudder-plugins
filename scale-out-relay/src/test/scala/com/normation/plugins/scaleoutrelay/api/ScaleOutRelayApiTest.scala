@@ -7,7 +7,6 @@ import com.normation.inventory.domain.FullInventory
 import com.normation.inventory.domain.NodeId
 import com.normation.plugins.AlwaysEnabledPluginStatus
 import com.normation.plugins.scaleoutrelay.MockServices
-import com.normation.plugins.scaleoutrelay.ScaleOutRelayService
 import com.normation.rudder.api.ApiVersion
 import com.normation.rudder.facts.nodes.NodeFact
 import com.normation.rudder.rest.RestTestSetUp
@@ -27,18 +26,11 @@ class ScaleOutRelayApiTest extends ZIOSpecDefault {
   val yamlSourceDirectory  = "scaleoutrelay_api"
   val yamlDestTmpDirectory = tmpDir / "templates"
 
-  val mockServices = new MockServices(Map.empty)
+  val mockServices = new MockServices(restTestSetUp)
 
   val modules = List(
     new ScaleOutRelayApiImpl(
-      new ScaleOutRelayService(
-        mockServices.woLDAPNodeGroupRepository,
-        restTestSetUp.mockNodes.nodeFactRepo,
-        restTestSetUp.mockDirectives.directiveRepo,
-        restTestSetUp.mockRules.ruleRepo,
-        mockServices.policyServerManagementService,
-        mockServices.eventLogRepo
-      ),
+      mockServices.relayService(restTestSetUp.mockNodes.nodeFactRepo, mockServices.policyServerManagementService),
       restTestSetUp.uuidGen
     )(using AlwaysEnabledPluginStatus)
   )
